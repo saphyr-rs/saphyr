@@ -44,9 +44,11 @@ mod char_traits;
 #[macro_use]
 mod debug;
 pub mod input;
+mod options;
 mod parser;
 mod scanner;
 
 pub use crate::input::{BufferedInput, Input, str::StrInput};
+pub use crate::options::ParseOptions;
 pub use crate::parser::{Event, EventReceiver, Parser, SpannedEventReceiver, Tag};
 pub use crate::scanner::{Marker, ScalarStyle, ScanError, Span};

@@ -19,11 +19,6 @@ use core::char;
 
 use thiserror::Error;
 
-/// Maximum depth of nested block collections before the scanner gives up.
-///
-/// The loader recurses once per nesting level, so this bounds its stack use.
-const MAX_BLOCK_DEPTH: usize = 256;
-
 use crate::{
     char_traits::{
         as_hex, is_anchor_char, is_blank_or_breakz, is_break, is_breakz, is_flow, is_hex,
@@ -448,6 +443,12 @@ pub struct Scanner<'input, T> {
     indent: isize,
     /// List of all block indentation levels we are in (except the current one).
     indents: Vec<Indent>,
+    /// The number of block collections currently open.
+    ///
+    /// This is the number of entries in [`Self::indents`] which need a `BlockEnd` token.
+    block_depth: usize,
+    /// The maximum value [`Self::block_depth`] may reach.
+    max_block_depth: usize,
     /// Level of nesting of flow sequences.
     flow_level: u8,
     /// The number of tokens that have been returned from the scanner.
@@ -501,6 +502,8 @@ impl<T: Input + Clone> Clone for Scanner<'_, T> {
             simple_keys: self.simple_keys.clone(),
             indent: self.indent,
             indents: self.indents.clone(),
+            block_depth: self.block_depth,
+            max_block_depth: self.max_block_depth,
             flow_level: self.flow_level,
             tokens_parsed: self.tokens_parsed,
             token_available: self.token_available,
@@ -545,7 +548,7 @@ pub type ScanResult = Result<(), ScanError>;
 
 impl<'input, T: Input> Scanner<'input, T> {
     /// Creates the YAML tokenizer.
-    pub fn new(input: T) -> Self {
+    pub fn new(input: T, max_block_depth: usize) -> Self {
         Scanner {
             input,
             mark: Marker::new(0, 1, 0),
@@ -559,6 +562,8 @@ impl<'input, T: Input> Scanner<'input, T> {
             simple_keys: Vec::new(),
             indent: -1,
             indents: Vec::new(),
+            block_depth: 0,
+            max_block_depth,
             flow_level: 0,
             tokens_parsed: 0,
             token_available: false,
@@ -2658,13 +2663,14 @@ impl<'input, T: Input> Scanner<'input, T> {
 
         if self.indent < col as isize {
             // Block nesting is consumed recursively by the loader; bound it like flow nesting.
-            if self.indents.len() >= MAX_BLOCK_DEPTH {
+            if self.block_depth >= self.max_block_depth {
                 return Err(ScanError::new_str(mark, "recursion limit exceeded"));
             }
             self.indents.push(Indent {
                 indent: self.indent,
                 needs_block_end: true,
             });
+            self.block_depth += 1;
             self.indent = col as isize;
             let tokens_parsed = self.tokens_parsed;
             match number {
@@ -2688,6 +2694,7 @@ impl<'input, T: Input> Scanner<'input, T> {
             let indent = self.indents.pop().unwrap();
             self.indent = indent.indent;
             if indent.needs_block_end {
+                self.block_depth -= 1;
                 self.tokens
                     .push_back(Token(Span::empty(self.mark), TokenType::BlockEnd));
             }
