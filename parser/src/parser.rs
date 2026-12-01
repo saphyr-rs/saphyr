@@ -5,7 +5,7 @@
 //! YAML objects.
 
 use crate::{
-    BufferedInput, Marker,
+    BufferedInput, Marker, ParseOptions,
     input::{Input, str::StrInput},
     scanner::{ScalarStyle, ScanError, Scanner, Span, Token, TokenType},
 };
@@ -176,8 +176,8 @@ pub struct Parser<'input, T: Input> {
     /// Emitted means that it has been returned from [`Self::next`]. If it is stored in
     /// [`Self::token`], this is set to `false`.
     stream_end_emitted: bool,
-    /// Make tags global across all documents.
-    keep_tags: bool,
+    /// The settings this parser was created with.
+    options: ParseOptions,
 }
 
 impl<T: Input + Clone> Clone for Parser<'_, T> {
@@ -192,7 +192,7 @@ impl<T: Input + Clone> Clone for Parser<'_, T> {
             anchor_id_count: self.anchor_id_count,
             tags: self.tags.clone(),
             stream_end_emitted: self.stream_end_emitted,
-            keep_tags: self.keep_tags,
+            options: self.options.clone(),
         }
     }
 }
@@ -295,6 +295,13 @@ impl<'input> Parser<'input, StrInput<'input>> {
         debug_print!("\x1B[;31m>>>>>>>>>> New parser from str\x1B[;0m");
         Parser::new(StrInput::new(value))
     }
+
+    /// Create a new instance of a parser from a &str, with the given settings.
+    #[must_use]
+    pub fn new_from_str_with_options(value: &'input str, options: ParseOptions) -> Self {
+        debug_print!("\x1B[;31m>>>>>>>>>> New parser from str\x1B[;0m");
+        Parser::new_with_options(StrInput::new(value), options)
+    }
 }
 
 impl<'input, T> Parser<'input, BufferedInput<T>>
@@ -307,13 +314,26 @@ where
         debug_print!("\x1B[;31m>>>>>>>>>> New parser from iter\x1B[;0m");
         Parser::new(BufferedInput::new(iter))
     }
+
+    /// Create a new instance of a parser from an iterator of `char`s, with the given settings.
+    #[must_use]
+    pub fn new_from_iter_with_options(iter: T, options: ParseOptions) -> Self {
+        debug_print!("\x1B[;31m>>>>>>>>>> New parser from iter\x1B[;0m");
+        Parser::new_with_options(BufferedInput::new(iter), options)
+    }
 }
 
 impl<'input, T: Input> Parser<'input, T> {
     /// Create a new instance of a parser from the given input of characters.
     pub fn new(src: T) -> Self {
+        Self::new_with_options(src, ParseOptions::default())
+    }
+
+    /// Create a new instance of a parser from the given input of characters, with the given
+    /// settings.
+    pub fn new_with_options(src: T, options: ParseOptions) -> Self {
         Parser {
-            scanner: Scanner::new(src),
+            scanner: Scanner::new(src, options.max_block_depth),
             states: Vec::new(),
             state: State::StreamStart,
             token: None,
@@ -324,11 +344,13 @@ impl<'input, T: Input> Parser<'input, T> {
             anchor_id_count: 1,
             tags: BTreeMap::new(),
             stream_end_emitted: false,
-            keep_tags: false,
+            options,
         }
     }
 
     /// Whether to keep tags across multiple documents when parsing.
+    ///
+    /// This is a shorthand for setting [`ParseOptions::keep_tags`].
     ///
     /// This behavior is non-standard as per the YAML specification but can be encountered in the
     /// wild. This boolean allows enabling this non-standard extension. This would result in the
@@ -352,7 +374,7 @@ impl<'input, T: Input> Parser<'input, T> {
     /// With `keep_tags` set to `true`, the above YAML is accepted by the parser.
     #[must_use]
     pub fn keep_tags(mut self, value: bool) -> Self {
-        self.keep_tags = value;
+        self.options.keep_tags = value;
         self
     }
 
@@ -824,7 +846,7 @@ impl<'input, T: Input> Parser<'input, T> {
             Token(span, _) => span,
         };
 
-        if !self.keep_tags {
+        if !self.options.keep_tags {
             self.tags.clear();
         }
         if explicit_end {

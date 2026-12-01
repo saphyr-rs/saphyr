@@ -4,6 +4,7 @@ use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::ops::ControlFlow;
 
 use encoding_rs::{Decoder, DecoderResult, Encoding};
+use saphyr_parser::{BufferedInput, ParseOptions, Parser};
 
 use crate::{LoadableYamlNode, Yaml, loader::LoadError};
 
@@ -72,6 +73,8 @@ pub struct YamlDecoder<T: std::io::Read> {
     source: T,
     /// The behavior to adopt when encountering a malformed encoding.
     trap: YAMLDecodingTrap,
+    /// The settings used to parse the decoded input.
+    options: ParseOptions,
 }
 
 impl<T: std::io::Read> YamlDecoder<T> {
@@ -80,12 +83,29 @@ impl<T: std::io::Read> YamlDecoder<T> {
         YamlDecoder {
             source,
             trap: YAMLDecodingTrap::Strict,
+            options: ParseOptions::default(),
         }
     }
 
     /// Set the behavior of the decoder when the encoding is invalid.
     pub fn encoding_trap(&mut self, trap: YAMLDecodingTrap) -> &mut Self {
         self.trap = trap;
+        self
+    }
+
+    /// Set the settings used to parse the decoded input.
+    ///
+    /// ```
+    /// use saphyr::{ParseOptions, YamlDecoder};
+    ///
+    /// let mut decoder = YamlDecoder::read(b"a:\n  b: c\n" as &[u8]);
+    /// let result = decoder
+    ///     .parse_options(ParseOptions::default().max_block_depth(1))
+    ///     .decode();
+    /// assert!(result.is_err());
+    /// ```
+    pub fn parse_options(&mut self, options: ParseOptions) -> &mut Self {
+        self.options = options;
         self
     }
 
@@ -107,7 +127,9 @@ impl<T: std::io::Read> YamlDecoder<T> {
         // Decode the input buffer.
         decode_loop(&buffer, &mut output, &mut decoder, self.trap)?;
 
-        Yaml::load_from_str(&output).map_err(LoadError::Scan)
+        let input = BufferedInput::new(output.chars());
+        let mut parser = Parser::new_with_options(input, self.options.clone());
+        Yaml::load_from_parser(&mut parser).map_err(LoadError::Scan)
     }
 }
 
@@ -277,6 +299,27 @@ c: [1, 2]
         assert!((doc["b"].as_floating_point().unwrap() - 2.2f64).abs() <= f64::EPSILON);
         assert_eq!(doc["c"][1].as_integer().unwrap(), 2i64);
         assert!(!doc.contains_mapping_key("d"));
+    }
+
+    #[test]
+    fn test_parse_options() {
+        use std::string::ToString;
+
+        use super::ParseOptions;
+
+        // UTF-16LE with a BOM, nested one level deeper than the default limit.
+        let depth = ParseOptions::DEFAULT_MAX_BLOCK_DEPTH + 1;
+        let text = std::format!("{}v\n", "- ".repeat(depth));
+        let mut bytes = std::vec![0xff, 0xfe];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+
+        let err = YamlDecoder::read(&bytes[..]).decode().unwrap_err();
+        assert!(err.to_string().contains("recursion limit exceeded"));
+
+        let options = ParseOptions::default().max_block_depth(depth);
+        let mut decoder = YamlDecoder::read(&bytes[..]);
+        let out = decoder.parse_options(options).decode().unwrap();
+        assert_eq!(out.len(), 1);
     }
 
     #[test]
