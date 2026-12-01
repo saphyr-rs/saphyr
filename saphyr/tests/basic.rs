@@ -175,6 +175,50 @@ second: *a
 }
 
 #[test]
+fn test_alias_limit_with_duplicate_keys_counts_retained_entries() {
+    let load_with_limit = |s, limit| {
+        let mut parser = Parser::new_from_str(s);
+        let mut loader = YamlLoader::<Yaml>::default();
+        loader.allow_duplicate_keys(true);
+        loader.alias_limit(limit);
+        parser.load(&mut loader, true).unwrap();
+        loader.error().cloned()
+    };
+
+    // `&a` retains 1 mapping + 1 key (`k`) + 1 value (`2`) = 3 nodes after replacement.
+    let scalar_dup = "
+first: &a
+  k: 1
+  k: 2
+second: *a
+";
+    let err = load_with_limit(scalar_dup, 2)
+        .expect("budget of 2 should reject 3-node alias after duplicate-key replacement");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(scalar_dup, 3).is_none(),
+        "budget of 3 should accept 3-node alias after duplicate-key replacement"
+    );
+
+    // `&a` retains 1 mapping + 3-node sequence key (`[1, 2]`) + 1 value (`0`) = 5 nodes.
+    let complex_dup = "
+first: &a
+  ? [1, 2]
+  : [3, 4, 5]
+  ? [1, 2]
+  : 0
+second: *a
+";
+    let err = load_with_limit(complex_dup, 4)
+        .expect("budget of 4 should reject 5-node alias after duplicate-key replacement");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(complex_dup, 5).is_none(),
+        "budget of 5 should accept 5-node alias after duplicate-key replacement"
+    );
+}
+
+#[test]
 fn test_plain_datatype() {
     let s = "
 - 'string'
