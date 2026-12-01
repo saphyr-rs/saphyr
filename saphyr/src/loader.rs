@@ -14,6 +14,15 @@ use crate::{Mapping, Yaml};
 #[cfg(feature = "encoding")]
 use alloc::sync::Arc;
 
+struct MappingKeyState<Node, HashKey> {
+    key: Node,
+    mark: Marker,
+    key_count: usize,
+    /// Per-key retained node counts (key + value), populated only when
+    /// `allow_duplicate_keys` is enabled so replaced entries can be subtracted.
+    entry_counts: LinkedHashMap<HashKey, usize>,
+}
+
 /// Main structure for parsing YAML.
 ///
 /// The `YamlLoader` may load raw YAML documents or add metadata if needed. The type of the `Node`
@@ -29,11 +38,12 @@ where
     /// The different YAML documents that are loaded.
     docs: Vec<Node>,
     // states
-    // (current node, anchor_id, tag) tuple
-    doc_stack: Vec<(Node, usize, Option<Cow<'input, Tag>>)>,
-    // (current key, marker at which the key started) tuple
-    key_stack: Vec<(Node, Marker)>,
-    anchor_map: BTreeMap<usize, Node>,
+    // (current node, anchor_id, tag, node_count) tuple
+    doc_stack: Vec<(Node, usize, Option<Cow<'input, Tag>>, usize)>,
+    // per-mapping key state stack
+    key_stack: Vec<MappingKeyState<Node, Node::HashKey>>,
+    // anchor_id -> (node, node_count)
+    anchor_map: BTreeMap<usize, (Node, usize)>,
     marker: PhantomData<&'input u32>,
     /// See [`Self::early_parse()`]
     early_parse: bool,
@@ -355,6 +365,7 @@ where
                     Node::from_bare_yaml(Yaml::Sequence(Vec::new())).with_start_marker(mark),
                     aid,
                     tag,
+                    1,
                 ));
             }
             Event::MappingStart(aid, tag) => {
@@ -362,23 +373,28 @@ where
                     Node::from_bare_yaml(Yaml::Mapping(Mapping::new())).with_start_marker(mark),
                     aid,
                     tag,
+                    1,
                 ));
-                self.key_stack
-                    .push((Node::from_bare_yaml(Yaml::BadValue), mark));
+                self.key_stack.push(MappingKeyState {
+                    key: Node::from_bare_yaml(Yaml::BadValue),
+                    mark,
+                    key_count: 0,
+                    entry_counts: LinkedHashMap::new(),
+                });
             }
             Event::MappingEnd | Event::SequenceEnd => {
                 if ev == Event::MappingEnd {
                     self.key_stack.pop().unwrap();
                 }
 
-                let (mut node, anchor_id, tag) = self.doc_stack.pop().unwrap();
+                let (mut node, anchor_id, tag, node_count) = self.doc_stack.pop().unwrap();
                 node = node.with_end_marker(mark);
                 if let Some(tag) = tag {
                     if !tag.is_yaml_core_schema() {
                         node = node.into_tagged(tag);
                     }
                 }
-                self.insert_new_node(node, anchor_id, None, mark)?;
+                self.insert_new_node(node, node_count, anchor_id, None, mark)?;
             }
             Event::Scalar(v, style, aid, tag) => {
                 let node = if self.early_parse {
@@ -386,11 +402,17 @@ where
                 } else {
                     Yaml::Representation(v, style, tag.clone())
                 };
-                self.insert_new_node(Node::from_bare_yaml(node).with_span(span), aid, tag, mark)?;
+                self.insert_new_node(
+                    Node::from_bare_yaml(node).with_span(span),
+                    1,
+                    aid,
+                    tag,
+                    mark,
+                )?;
             }
             Event::Alias(id) => {
-                let node = self.resolve_alias(id, mark);
-                self.insert_new_node(node.with_span(span), 0, None, mark)?;
+                let (node, node_count) = self.resolve_alias(id, mark);
+                self.insert_new_node(node.with_span(span), node_count, 0, None, mark)?;
             }
         }
         Ok(())
@@ -399,15 +421,17 @@ where
     fn insert_new_node(
         &mut self,
         mut node: Node,
+        node_count: usize,
         anchor_id: usize,
         tag: Option<Cow<'input, Tag>>,
         mark: Marker,
     ) -> Result<(), ScanError> {
         // valid anchor id starts from 1
         if anchor_id > 0 {
-            self.anchor_map.insert(anchor_id, node.clone());
+            self.anchor_map
+                .insert(anchor_id, (node.clone(), node_count));
         }
-        if let Some((parent_node, _, _)) = self.doc_stack.last_mut() {
+        if let Some((parent_node, _, _, parent_count)) = self.doc_stack.last_mut() {
             if let Some(tag) = tag {
                 if (node.is_sequence() || node.is_mapping()) && !tag.is_yaml_core_schema() {
                     node = node.into_tagged(tag);
@@ -415,24 +439,40 @@ where
             }
             if parent_node.is_sequence() {
                 parent_node.sequence_mut().push(node);
+                *parent_count = parent_count.saturating_add(node_count);
             } else if parent_node.is_mapping() {
-                let (cur_key, key_mark) = self.key_stack.last_mut().unwrap();
-                if cur_key.is_badvalue() {
+                let key_state = self.key_stack.last_mut().unwrap();
+                if key_state.key.is_badvalue() {
                     // current node is a key
-                    *cur_key = node;
-                    *key_mark = mark;
+                    key_state.key = node;
+                    key_state.mark = mark;
+                    key_state.key_count = node_count;
                 } else {
                     // current node is a value
-                    let key = cur_key.take();
-                    let key_mark = *key_mark;
+                    let key = key_state.key.take();
+                    let key_mark = key_state.mark;
+                    let entry_count = key_state.key_count.saturating_add(node_count);
+                    key_state.key_count = 0;
                     let hash = parent_node.mapping_mut();
-                    if hash.insert(key.into(), node).is_some() && !self.allow_duplicate_keys {
-                        return Err(ScanError::new_str(key_mark, "duplicated key in mapping"));
+                    if self.allow_duplicate_keys {
+                        let prev_count = key_state
+                            .entry_counts
+                            .insert(key.clone().into(), entry_count);
+                        hash.insert(key.into(), node);
+                        if let Some(prev) = prev_count {
+                            *parent_count = parent_count.saturating_sub(prev);
+                        }
+                        *parent_count = parent_count.saturating_add(entry_count);
+                    } else {
+                        if hash.insert(key.into(), node).is_some() {
+                            return Err(ScanError::new_str(key_mark, "duplicated key in mapping"));
+                        }
+                        *parent_count = parent_count.saturating_add(entry_count);
                     }
                 }
             }
         } else {
-            self.doc_stack.push((node, anchor_id, tag));
+            self.doc_stack.push((node, anchor_id, tag, node_count));
         }
         Ok(())
     }
@@ -441,28 +481,28 @@ where
     ///
     /// Returns a `BadValue` node, without cloning, if the anchor is unknown or if cloning
     /// it would push the total number of alias-produced nodes past `self.alias_limit`
-    /// (in which case `self.error` is set, once). The anchor's size is established by
-    /// walking it directly (via a mutable borrow, so no clone is needed just to measure it),
-    /// and that walk stops as soon as the budget is exhausted, so a single oversized anchor
-    /// cannot be used to force an expensive full traversal either. See
-    /// <https://github.com/saphyr-rs/saphyr/issues/109>.
-    fn resolve_alias(&mut self, id: usize, mark: Marker) -> Node {
+    /// (in which case `self.error` is set, once). Each anchor's total node count—including
+    /// mapping keys as well as values and sequence elements—is tracked while the anchor is
+    /// built, so the budget check is O(1) and cannot be bypassed via key-side fan-out. See
+    /// <https://github.com/saphyr-rs/saphyr/issues/109> and
+    /// <https://github.com/saphyr-rs/saphyr/issues/167>.
+    fn resolve_alias(&mut self, id: usize, mark: Marker) -> (Node, usize) {
         if self.error.is_some() {
-            return Node::from_bare_yaml(Yaml::BadValue);
+            return (Node::from_bare_yaml(Yaml::BadValue), 1);
         }
-        let Some(existing) = self.anchor_map.get_mut(&id) else {
-            return Node::from_bare_yaml(Yaml::BadValue);
+        let Some((existing, node_count)) = self.anchor_map.get(&id) else {
+            return (Node::from_bare_yaml(Yaml::BadValue), 1);
         };
-        let mut remaining = self.alias_limit;
-        if count_nodes_within_budget(existing, &mut remaining) {
+        let node_count = *node_count;
+        if let Some(remaining) = self.alias_limit.checked_sub(node_count) {
             self.alias_limit = remaining;
-            existing.clone()
+            (existing.clone(), node_count)
         } else {
             self.error = Some(ScanError::new_str(
                 mark,
                 "alias expansion exceeded the maximum node budget (possible billion-laughs attack)",
             ));
-            Node::from_bare_yaml(Yaml::BadValue)
+            (Node::from_bare_yaml(Yaml::BadValue), 1)
         }
     }
 }
@@ -485,45 +525,6 @@ where
             error: None,
         }
     }
-}
-
-/// Recursively count the nodes making up `node`, decrementing `budget` as it goes.
-///
-/// Stops as soon as `budget` reaches zero and returns `false` in that case, without
-/// establishing `node`'s full size (only that it exceeds `budget`). Returns `true` if the
-/// whole subtree fits within `budget`, leaving `budget` decremented by `node`'s exact node
-/// count so callers can accumulate usage across several calls instead of recomputing it.
-///
-/// Mapping keys are each counted as a single node rather than recursed into: the
-/// `LoadableYamlNode::HashKey` type isn't itself a `LoadableYamlNode`, so its structure
-/// isn't visible here. In practice alias-bomb payloads use sequence fan-out (as in the
-/// reported attack), so this is not a gap in the defense the budget is meant to provide.
-fn count_nodes_within_budget<'input, Node>(node: &mut Node, budget: &mut usize) -> bool
-where
-    Node: LoadableYamlNode<'input>,
-{
-    if *budget == 0 {
-        return false;
-    }
-    *budget -= 1;
-    if node.is_sequence() {
-        for child in node.sequence_mut() {
-            if !count_nodes_within_budget(child, budget) {
-                return false;
-            }
-        }
-    } else if node.is_mapping() {
-        for (_, value) in node.mapping_mut().iter_mut() {
-            if *budget == 0 {
-                return false;
-            }
-            *budget -= 1;
-            if !count_nodes_within_budget(value, budget) {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 /// An error that happened when loading a YAML document.
