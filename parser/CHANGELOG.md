@@ -6,6 +6,16 @@
   contain no functional changes.
 
 
+## v0.5.0
+
+**Changes**:
+
+- Loading recurses once per level, so a deeply nested document could exhaust a small
+  stack and hang. The maximum block collection depth can now be controlled using a new
+  `ParseOptions` struct. The recursion limit defaults to `256`.
+  ([+157](https://github.com/saphyr-rs/saphyr/pull/157))
+
+
 ## v0.4.1
 
 **Fixes**:

@@ -1,6 +1,13 @@
 # Changelog
 
 
+## v0.5.0
+
+**Changes**:
+
+- Update to [saphyr-parser v0.5.0](https://crates.io/crates/saphyr-parser/0.5.0).
+
+
 ## v0.4.1
 
 **Fixes**:
@@ -18,6 +25,7 @@
   ([+159](https://github.com/saphyr-rs/saphyr/pull/159))
 
 **Changes**:
+
 - `encoding_rs` is no longer pinned to a non-major upper version bound.
 
 
@@ -37,6 +45,8 @@
 
 
 ## v0.3.3
+
+**Changes**:
 
 - Literal multiline string blocks are now emitted correctly when the string
   contains trailing slashes, carriage returns, BOMs, and document markers.
