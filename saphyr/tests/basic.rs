@@ -125,6 +125,56 @@ f: [*e,*e,*e,*e,*e,*e,*e,*e,*e]
 }
 
 #[test]
+fn test_alias_bomb_in_mapping_keys_is_rejected() {
+    // Regression test for https://github.com/saphyr-rs/saphyr/issues/167:
+    // alias fan-out placed inside mapping keys must also consume the alias
+    // expansion budget. Five levels of 10-way fan-out cross the default
+    // 100_000-node budget while remaining small enough to fail fast if the
+    // guard is broken.
+    let s = "
+? &a1 {? [1,1,1,1,1,1,1,1,1,1] : 0}
+: x
+? &a2 {? [*a1,*a1,*a1,*a1,*a1,*a1,*a1,*a1,*a1,*a1] : 0}
+: x
+? &a3 {? [*a2,*a2,*a2,*a2,*a2,*a2,*a2,*a2,*a2,*a2] : 0}
+: x
+? &a4 {? [*a3,*a3,*a3,*a3,*a3,*a3,*a3,*a3,*a3,*a3] : 0}
+: x
+? &a5 {? [*a4,*a4,*a4,*a4,*a4,*a4,*a4,*a4,*a4,*a4] : 0}
+: x
+";
+    let err = Yaml::load_from_str(s).expect_err("mapping-key alias bomb should be rejected");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+}
+
+#[test]
+fn test_alias_limit_counts_mapping_key_subtrees() {
+    // `&a` is a mapping (1) with a 3-element sequence key (1 + 3 = 4) and a
+    // scalar value (1), for 6 nodes total. Expanding `*a` must require a budget
+    // of at least 6 nodes.
+    let s = "
+first: &a
+  ? [1, 2, 3]
+  : 0
+second: *a
+";
+    let load_with_limit = |limit| {
+        let mut parser = Parser::new_from_str(s);
+        let mut loader = YamlLoader::<Yaml>::default();
+        loader.alias_limit(limit);
+        parser.load(&mut loader, true).unwrap();
+        loader.error().cloned()
+    };
+
+    let err = load_with_limit(5).expect("budget of 5 should reject 6-node alias");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(6).is_none(),
+        "budget of 6 should accept 6-node alias"
+    );
+}
+
+#[test]
 fn test_plain_datatype() {
     let s = "
 - 'string'
