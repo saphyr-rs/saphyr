@@ -75,9 +75,11 @@ fn deep_block_mapping_loads_without_hanging() {
 
 /// `depth` nested block mappings.
 fn maps(depth: usize) -> String {
-    (0..depth)
-        .map(|i| format!("{}k:\n", " ".repeat(i)))
-        .collect()
+    (0..depth).fold(String::new(), |mut text, i| {
+        text.push_str(&" ".repeat(i));
+        text.push_str("k:\n");
+        text
+    })
 }
 
 /// `depth` nested block sequences, written on one line.
@@ -87,9 +89,11 @@ fn seqs(depth: usize) -> String {
 
 /// Alternating block sequences and mappings, `2 * pairs` deep.
 fn mixed(pairs: usize) -> String {
-    (0..pairs)
-        .map(|i| format!("{}- k:\n", " ".repeat(i * 3)))
-        .collect()
+    (0..pairs).fold(String::new(), |mut text, i| {
+        text.push_str(&" ".repeat(i * 3));
+        text.push_str("- k:\n");
+        text
+    })
 }
 
 fn parses(text: &str, options: ParseOptions) -> bool {
