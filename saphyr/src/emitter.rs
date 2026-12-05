@@ -1,6 +1,6 @@
 //! YAML serialization helpers.
 
-use alloc::format;
+use alloc::{format, string::String};
 use core::fmt;
 
 use ordered_float::FloatCore;
@@ -410,7 +410,8 @@ impl<'a> YamlEmitter<'a> {
         } else {
             self.level += 1;
             for (cnt, (k, v)) in h.iter().enumerate() {
-                let complex_key = matches!(k, Yaml::Mapping(_) | Yaml::Sequence(_));
+                let complex_key = matches!(k, Yaml::Mapping(_) | Yaml::Sequence(_))
+                    || self.rendered_len(k)? > MAX_IMPLICIT_KEY_LEN;
                 if cnt > 0 {
                     self.write_line_break()?;
                     self.write_indent()?;
@@ -433,6 +434,18 @@ impl<'a> YamlEmitter<'a> {
             self.level -= 1;
         }
         Ok(())
+    }
+
+    /// Length of `node` once written, used to decide whether a key can stay implicit.
+    fn rendered_len(&self, node: &Yaml) -> Result<usize, EmitError> {
+        let mut buf = String::new();
+        let mut emitter = YamlEmitter::new(&mut buf);
+        emitter.best_indent = self.best_indent;
+        emitter.compact = self.compact;
+        emitter.multiline = self.multiline;
+        emitter.quoted_value = self.quoted_value;
+        emitter.emit_node_with_options(node, false, false)?;
+        Ok(buf.len())
     }
 
     /// Emit a yaml as a hash or array value: i.e., which should appear
@@ -499,6 +512,10 @@ fn has_document_marker_line(s: &str) -> bool {
             s.contains(marker) && s.match_indices(marker).any(|(i, _)| is_marker(i + 1))
         })
 }
+
+/// Keys rendered longer than this cannot be written as implicit keys, because a parser stops
+/// looking for the `:` after this many characters.
+const MAX_IMPLICIT_KEY_LEN: usize = 1024;
 
 /// Check if the string requires quoting.
 /// Strings starting with any of the following characters must be quoted.
