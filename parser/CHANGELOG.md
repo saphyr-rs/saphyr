@@ -10,6 +10,11 @@
 
 **Changes**:
 
+- Mapping key subtrees are now counted in the alias expansion budget. This further
+  prevents alias-based anchor attacks when the mapping keys are used as the fan-out.
+  ([#167](https://github.com/saphyr-rs/saphyr/issues/167))
+  ([+168](https://github.com/saphyr-rs/saphyr/pull/168))
+
 - Loading recurses once per level, so a deeply nested document could exhaust a small
   stack and hang. The maximum block collection depth can now be controlled using a new
   `ParseOptions` struct. The recursion limit defaults to `256`.
