@@ -125,6 +125,124 @@ f: [*e,*e,*e,*e,*e,*e,*e,*e,*e]
 }
 
 #[test]
+fn test_alias_bomb_in_mapping_keys_is_rejected() {
+    // Regression test for https://github.com/saphyr-rs/saphyr/issues/167:
+    // alias fan-out placed inside mapping keys must also consume the alias
+    // expansion budget. Five levels of 10-way fan-out cross the default
+    // 100_000-node budget while remaining small enough to fail fast if the
+    // guard is broken.
+    let s = "
+? &a1 {? [1,1,1,1,1,1,1,1,1,1] : 0}
+: x
+? &a2 {? [*a1,*a1,*a1,*a1,*a1,*a1,*a1,*a1,*a1,*a1] : 0}
+: x
+? &a3 {? [*a2,*a2,*a2,*a2,*a2,*a2,*a2,*a2,*a2,*a2] : 0}
+: x
+? &a4 {? [*a3,*a3,*a3,*a3,*a3,*a3,*a3,*a3,*a3,*a3] : 0}
+: x
+? &a5 {? [*a4,*a4,*a4,*a4,*a4,*a4,*a4,*a4,*a4,*a4] : 0}
+: x
+";
+    let err = Yaml::load_from_str(s).expect_err("mapping-key alias bomb should be rejected");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+}
+
+#[test]
+fn test_alias_limit_counts_mapping_key_subtrees() {
+    // `&a` is a mapping (1) with a 3-element sequence key (1 + 3 = 4) and a
+    // scalar value (1), for 6 nodes total. Expanding `*a` must require a budget
+    // of at least 6 nodes.
+    let s = "
+first: &a
+  ? [1, 2, 3]
+  : 0
+second: *a
+";
+    let load_with_limit = |limit| {
+        let mut parser = Parser::new_from_str(s);
+        let mut loader = YamlLoader::<Yaml>::default();
+        loader.alias_limit(limit);
+        parser.load(&mut loader, true).unwrap();
+        loader.error().cloned()
+    };
+
+    let err = load_with_limit(5).expect("budget of 5 should reject 6-node alias");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(6).is_none(),
+        "budget of 6 should accept 6-node alias"
+    );
+}
+
+#[test]
+fn test_alias_limit_with_duplicate_keys_counts_all_entries() {
+    let load_with_limit = |s, limit| {
+        let mut parser = Parser::new_from_str(s);
+        let mut loader = YamlLoader::<Yaml>::default();
+        loader.allow_duplicate_keys(true);
+        loader.alias_limit(limit);
+        parser.load(&mut loader, true).unwrap();
+        loader.error().cloned()
+    };
+
+    // `&a` counts all entries cumulatively: 1 mapping + (1 + 1) + (1 + 1) = 5 nodes.
+    let scalar_dup = "
+first: &a
+  k: 1
+  k: 2
+second: *a
+";
+    let err = load_with_limit(scalar_dup, 4)
+        .expect("budget of 4 should reject 5-node alias with duplicate scalar keys");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(scalar_dup, 5).is_none(),
+        "budget of 5 should accept 5-node alias with duplicate scalar keys"
+    );
+
+    // `&a` counts all entries cumulatively:
+    // 1 mapping + (3-node key `[1, 2]` + 4-node value `[3, 4, 5]`) + (3-node key `[1, 2]` + 1-node value `0`) = 12 nodes.
+    let complex_dup = "
+first: &a
+  ? [1, 2]
+  : [3, 4, 5]
+  ? [1, 2]
+  : 0
+second: *a
+";
+    let err = load_with_limit(complex_dup, 11)
+        .expect("budget of 11 should reject 12-node alias with duplicate complex keys");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(complex_dup, 12).is_none(),
+        "budget of 12 should accept 12-node alias with duplicate complex keys"
+    );
+
+    // Repeated duplicate-key overwrites inside an anchored mapping still count
+    // against the alias budget both during overwrite and when the anchor is aliased:
+    // `&base` is 4 nodes; `&a` counts 1 + (1 + 4) + (1 + 4) + (1 + 1) = 13 nodes;
+    // total alias budget required is 4 + 4 + 13 = 21 nodes.
+    let overwrite_with_aliases = "
+base: &base [1, 2, 3]
+first: &a
+  k: *base
+  k: *base
+  k: 0
+second: *a
+";
+    let err = load_with_limit(overwrite_with_aliases, 7)
+        .expect("budget of 7 should reject repeated alias overwrites inside anchored mapping");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    let err = load_with_limit(overwrite_with_aliases, 20)
+        .expect("budget of 20 should reject expanding anchored mapping after duplicate overwrites");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(overwrite_with_aliases, 21).is_none(),
+        "budget of 21 should accept expanding anchored mapping after duplicate overwrites"
+    );
+}
+
+#[test]
 fn test_plain_datatype() {
     let s = "
 - 'string'
