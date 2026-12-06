@@ -175,7 +175,7 @@ second: *a
 }
 
 #[test]
-fn test_alias_limit_with_duplicate_keys_counts_retained_entries() {
+fn test_alias_limit_with_duplicate_keys_counts_all_entries() {
     let load_with_limit = |s, limit| {
         let mut parser = Parser::new_from_str(s);
         let mut loader = YamlLoader::<Yaml>::default();
@@ -185,22 +185,23 @@ fn test_alias_limit_with_duplicate_keys_counts_retained_entries() {
         loader.error().cloned()
     };
 
-    // `&a` retains 1 mapping + 1 key (`k`) + 1 value (`2`) = 3 nodes after replacement.
+    // `&a` counts all entries cumulatively: 1 mapping + (1 + 1) + (1 + 1) = 5 nodes.
     let scalar_dup = "
 first: &a
   k: 1
   k: 2
 second: *a
 ";
-    let err = load_with_limit(scalar_dup, 2)
-        .expect("budget of 2 should reject 3-node alias after duplicate-key replacement");
+    let err = load_with_limit(scalar_dup, 4)
+        .expect("budget of 4 should reject 5-node alias with duplicate scalar keys");
     assert!(err.to_string().contains("alias"), "unexpected error: {err}");
     assert!(
-        load_with_limit(scalar_dup, 3).is_none(),
-        "budget of 3 should accept 3-node alias after duplicate-key replacement"
+        load_with_limit(scalar_dup, 5).is_none(),
+        "budget of 5 should accept 5-node alias with duplicate scalar keys"
     );
 
-    // `&a` retains 1 mapping + 3-node sequence key (`[1, 2]`) + 1 value (`0`) = 5 nodes.
+    // `&a` counts all entries cumulatively:
+    // 1 mapping + (3-node key `[1, 2]` + 4-node value `[3, 4, 5]`) + (3-node key `[1, 2]` + 1-node value `0`) = 12 nodes.
     let complex_dup = "
 first: &a
   ? [1, 2]
@@ -209,12 +210,35 @@ first: &a
   : 0
 second: *a
 ";
-    let err = load_with_limit(complex_dup, 4)
-        .expect("budget of 4 should reject 5-node alias after duplicate-key replacement");
+    let err = load_with_limit(complex_dup, 11)
+        .expect("budget of 11 should reject 12-node alias with duplicate complex keys");
     assert!(err.to_string().contains("alias"), "unexpected error: {err}");
     assert!(
-        load_with_limit(complex_dup, 5).is_none(),
-        "budget of 5 should accept 5-node alias after duplicate-key replacement"
+        load_with_limit(complex_dup, 12).is_none(),
+        "budget of 12 should accept 12-node alias with duplicate complex keys"
+    );
+
+    // Repeated duplicate-key overwrites inside an anchored mapping still count
+    // against the alias budget both during overwrite and when the anchor is aliased:
+    // `&base` is 4 nodes; `&a` counts 1 + (1 + 4) + (1 + 4) + (1 + 1) = 13 nodes;
+    // total alias budget required is 4 + 4 + 13 = 21 nodes.
+    let overwrite_with_aliases = "
+base: &base [1, 2, 3]
+first: &a
+  k: *base
+  k: *base
+  k: 0
+second: *a
+";
+    let err = load_with_limit(overwrite_with_aliases, 7)
+        .expect("budget of 7 should reject repeated alias overwrites inside anchored mapping");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    let err = load_with_limit(overwrite_with_aliases, 20)
+        .expect("budget of 20 should reject expanding anchored mapping after duplicate overwrites");
+    assert!(err.to_string().contains("alias"), "unexpected error: {err}");
+    assert!(
+        load_with_limit(overwrite_with_aliases, 21).is_none(),
+        "budget of 21 should accept expanding anchored mapping after duplicate overwrites"
     );
 }
 

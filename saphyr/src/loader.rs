@@ -14,15 +14,6 @@ use crate::{Mapping, Yaml};
 #[cfg(feature = "encoding")]
 use alloc::sync::Arc;
 
-struct MappingKeyState<Node, HashKey> {
-    key: Node,
-    mark: Marker,
-    key_count: usize,
-    /// Per-key retained node counts (key + value), populated only when
-    /// `allow_duplicate_keys` is enabled so replaced entries can be subtracted.
-    entry_counts: LinkedHashMap<HashKey, usize>,
-}
-
 /// Main structure for parsing YAML.
 ///
 /// The `YamlLoader` may load raw YAML documents or add metadata if needed. The type of the `Node`
@@ -40,8 +31,8 @@ where
     // states
     // (current node, anchor_id, tag, node_count) tuple
     doc_stack: Vec<(Node, usize, Option<Cow<'input, Tag>>, usize)>,
-    // per-mapping key state stack
-    key_stack: Vec<MappingKeyState<Node, Node::HashKey>>,
+    // (current key, marker at which the key started, key node_count) tuple
+    key_stack: Vec<(Node, Marker, usize)>,
     // anchor_id -> (node, node_count)
     anchor_map: BTreeMap<usize, (Node, usize)>,
     marker: PhantomData<&'input u32>,
@@ -312,7 +303,9 @@ where
     /// number of nodes (a "billion laughs" attack), exhausting memory: see
     /// <https://github.com/saphyr-rs/saphyr/issues/109>. This budget bounds the total
     /// number of nodes that may be produced via alias resolution across the whole load,
-    /// beyond which loading fails with a [`ScanError`]. Defaults to `100000`.
+    /// beyond which loading fails with a [`ScanError`]. When [`Self::allow_duplicate_keys`]
+    /// is enabled, overwritten mapping entries are counted cumulatively rather than
+    /// subtracted. Defaults to `100000`.
     pub fn alias_limit(&mut self, alias_limit: usize) {
         self.alias_limit = alias_limit;
     }
@@ -375,12 +368,8 @@ where
                     tag,
                     1,
                 ));
-                self.key_stack.push(MappingKeyState {
-                    key: Node::from_bare_yaml(Yaml::BadValue),
-                    mark,
-                    key_count: 0,
-                    entry_counts: LinkedHashMap::new(),
-                });
+                self.key_stack
+                    .push((Node::from_bare_yaml(Yaml::BadValue), mark, 0));
             }
             Event::MappingEnd | Event::SequenceEnd => {
                 if ev == Event::MappingEnd {
@@ -441,34 +430,23 @@ where
                 parent_node.sequence_mut().push(node);
                 *parent_count = parent_count.saturating_add(node_count);
             } else if parent_node.is_mapping() {
-                let key_state = self.key_stack.last_mut().unwrap();
-                if key_state.key.is_badvalue() {
+                let (cur_key, key_mark, key_count) = self.key_stack.last_mut().unwrap();
+                if cur_key.is_badvalue() {
                     // current node is a key
-                    key_state.key = node;
-                    key_state.mark = mark;
-                    key_state.key_count = node_count;
+                    *cur_key = node;
+                    *key_mark = mark;
+                    *key_count = node_count;
                 } else {
                     // current node is a value
-                    let key = key_state.key.take();
-                    let key_mark = key_state.mark;
-                    let entry_count = key_state.key_count.saturating_add(node_count);
-                    key_state.key_count = 0;
+                    let key = cur_key.take();
+                    let key_mark = *key_mark;
+                    let entry_count = key_count.saturating_add(node_count);
+                    *key_count = 0;
                     let hash = parent_node.mapping_mut();
-                    if self.allow_duplicate_keys {
-                        let prev_count = key_state
-                            .entry_counts
-                            .insert(key.clone().into(), entry_count);
-                        hash.insert(key.into(), node);
-                        if let Some(prev) = prev_count {
-                            *parent_count = parent_count.saturating_sub(prev);
-                        }
-                        *parent_count = parent_count.saturating_add(entry_count);
-                    } else {
-                        if hash.insert(key.into(), node).is_some() {
-                            return Err(ScanError::new_str(key_mark, "duplicated key in mapping"));
-                        }
-                        *parent_count = parent_count.saturating_add(entry_count);
+                    if hash.insert(key.into(), node).is_some() && !self.allow_duplicate_keys {
+                        return Err(ScanError::new_str(key_mark, "duplicated key in mapping"));
                     }
+                    *parent_count = parent_count.saturating_add(entry_count);
                 }
             }
         } else {
@@ -481,9 +459,10 @@ where
     ///
     /// Returns a `BadValue` node, without cloning, if the anchor is unknown or if cloning
     /// it would push the total number of alias-produced nodes past `self.alias_limit`
-    /// (in which case `self.error` is set, once). Each anchor's total node count—including
-    /// mapping keys as well as values and sequence elements—is tracked while the anchor is
-    /// built, so the budget check is O(1) and cannot be bypassed via key-side fan-out. See
+    /// (in which case `self.error` is set, once). Each anchor's cumulative node count—including
+    /// mapping keys (and any overwritten duplicate entries) as well as values and sequence
+    /// elements—is tracked while the anchor is built, so the budget check is O(1) and cannot
+    /// be bypassed via key-side fan-out. See
     /// <https://github.com/saphyr-rs/saphyr/issues/109> and
     /// <https://github.com/saphyr-rs/saphyr/issues/167>.
     fn resolve_alias(&mut self, id: usize, mark: Marker) -> (Node, usize) {
