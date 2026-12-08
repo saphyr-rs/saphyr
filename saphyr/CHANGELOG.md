@@ -3,6 +3,12 @@
 
 ## v0.5.0
 
+**Fixes**:
+
+- Mapping keys that resolve to `BadValue` (e.g. a scalar whose tag cannot be
+  parsed) no longer shift the mapping's keys and values: the `BadValue` key is
+  stored as a key like any other, and no value is dropped.
+
 **Changes**:
 
 - Update to [saphyr-parser v0.5.0](https://crates.io/crates/saphyr-parser/0.5.0).

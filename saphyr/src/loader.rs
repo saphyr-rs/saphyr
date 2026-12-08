@@ -32,7 +32,12 @@ where
     // (current node, anchor_id, tag, node_count) tuple
     doc_stack: Vec<(Node, usize, Option<Cow<'input, Tag>>, usize)>,
     // (current key, marker at which the key started, key node_count) tuple
-    key_stack: Vec<(Node, Marker, usize)>,
+    //
+    // The key is `None` when no key has been parsed yet for the current mapping
+    // entry. Key presence is tracked separately from the key's value: a key may
+    // legitimately be a `BadValue` node (e.g. a scalar whose tag cannot be
+    // parsed), and using the value as the sentinel would shift keys and values.
+    key_stack: Vec<(Option<Node>, Marker, usize)>,
     // anchor_id -> (node, node_count)
     anchor_map: BTreeMap<usize, (Node, usize)>,
     marker: PhantomData<&'input u32>,
@@ -368,8 +373,7 @@ where
                     tag,
                     1,
                 ));
-                self.key_stack
-                    .push((Node::from_bare_yaml(Yaml::BadValue), mark, 0));
+                self.key_stack.push((None, mark, 0));
             }
             Event::MappingEnd | Event::SequenceEnd => {
                 if ev == Event::MappingEnd {
@@ -431,14 +435,8 @@ where
                 *parent_count = parent_count.saturating_add(node_count);
             } else if parent_node.is_mapping() {
                 let (cur_key, key_mark, key_count) = self.key_stack.last_mut().unwrap();
-                if cur_key.is_badvalue() {
-                    // current node is a key
-                    *cur_key = node;
-                    *key_mark = mark;
-                    *key_count = node_count;
-                } else {
+                if let Some(key) = cur_key.take() {
                     // current node is a value
-                    let key = cur_key.take();
                     let key_mark = *key_mark;
                     let entry_count = key_count.saturating_add(node_count);
                     *key_count = 0;
@@ -447,6 +445,11 @@ where
                         return Err(ScanError::new_str(key_mark, "duplicated key in mapping"));
                     }
                     *parent_count = parent_count.saturating_add(entry_count);
+                } else {
+                    // current node is a key
+                    *cur_key = Some(node);
+                    *key_mark = mark;
+                    *key_count = node_count;
                 }
             }
         } else {
