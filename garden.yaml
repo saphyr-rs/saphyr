@@ -86,6 +86,7 @@ trees:
       wleeaf: "https://github.com/wleeaf/saphyr.git"
       yaml-test-suite: "https://github.com/yaml/yaml-test-suite.git"
       youdie006: "https://github.com/youdie006/saphyr.git"
+      yppp: "https://github.com/yppp/saphyr.git"
     commands:
       pull/yaml-test-suite>:
         - fetch/yaml-test-suite
