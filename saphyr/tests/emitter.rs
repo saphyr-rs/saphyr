@@ -475,3 +475,90 @@ fn test_emit_nested_non_finite_floats() {
     YamlEmitter::new(&mut output).dump(&docs[0]).unwrap();
     assert_eq!(Yaml::load_from_str(&output).unwrap(), docs);
 }
+
+#[test]
+fn test_emit_long_keys_round_trip() {
+    for len in [1023, 1024, 1025] {
+        let key = "x".repeat(len);
+        let mut map = saphyr::Mapping::new();
+        map.insert(
+            Yaml::Value(saphyr::Scalar::String(Cow::Owned(key))),
+            Yaml::Value(saphyr::Scalar::Integer(1)),
+        );
+        let yaml = Yaml::Mapping(map);
+
+        let mut output = String::new();
+        YamlEmitter::new(&mut output).dump(&yaml).unwrap();
+
+        let explicit_key = output.lines().any(|line| line.starts_with("? "));
+        assert_eq!(
+            explicit_key,
+            len > 1024,
+            "key of {len} characters, emitted: {output:?}"
+        );
+        assert_eq!(
+            Yaml::load_from_str(&output).unwrap()[0],
+            yaml,
+            "key of {len} characters, emitted: {output:?}"
+        );
+    }
+}
+
+#[test]
+fn test_emit_long_key_parsed_from_explicit_form() {
+    let key = "x".repeat(1025);
+    let input = format!("? {key}\n: 1\n");
+    let docs = Yaml::load_from_str(&input).unwrap();
+
+    let mut output = String::new();
+    YamlEmitter::new(&mut output).dump(&docs[0]).unwrap();
+
+    assert_eq!(Yaml::load_from_str(&output).unwrap()[0], docs[0]);
+}
+
+#[test]
+fn test_emit_long_key_in_nested_mapping() {
+    let key = "x".repeat(1025);
+    let mut inner = saphyr::Mapping::new();
+    inner.insert(
+        Yaml::Value(saphyr::Scalar::String(Cow::Owned(key))),
+        Yaml::Value(saphyr::Scalar::Integer(1)),
+    );
+    let mut outer = saphyr::Mapping::new();
+    outer.insert(
+        Yaml::Value(saphyr::Scalar::String(Cow::Borrowed("outer"))),
+        Yaml::Mapping(inner),
+    );
+    let yaml = Yaml::Mapping(outer);
+
+    let mut output = String::new();
+    YamlEmitter::new(&mut output).dump(&yaml).unwrap();
+
+    assert_eq!(
+        Yaml::load_from_str(&output).unwrap()[0],
+        yaml,
+        "emitted: {output:?}"
+    );
+}
+
+#[test]
+fn test_emit_key_that_grows_when_quoted() {
+    // Control characters are written as six-byte escapes, so this key is 200 bytes long but
+    // 1200 bytes wide once emitted. It has to go out in explicit form even though the string
+    // itself is shorter than the limit.
+    let key = "\u{1}".repeat(200);
+    let mut map = saphyr::Mapping::new();
+    map.insert(
+        Yaml::Value(saphyr::Scalar::String(Cow::Owned(key))),
+        Yaml::Value(saphyr::Scalar::Integer(1)),
+    );
+    let yaml = Yaml::Mapping(map);
+
+    let mut output = String::new();
+    YamlEmitter::new(&mut output).dump(&yaml).unwrap();
+
+    assert!(
+        output.lines().any(|line| line.starts_with("? ")),
+        "emitted: {output:?}"
+    );
+}

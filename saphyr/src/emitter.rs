@@ -410,7 +410,8 @@ impl<'a> YamlEmitter<'a> {
         } else {
             self.level += 1;
             for (cnt, (k, v)) in h.iter().enumerate() {
-                let complex_key = matches!(k, Yaml::Mapping(_) | Yaml::Sequence(_));
+                let complex_key =
+                    matches!(k, Yaml::Mapping(_) | Yaml::Sequence(_)) || is_long_key(k);
                 if cnt > 0 {
                     self.write_line_break()?;
                     self.write_indent()?;
@@ -498,6 +499,64 @@ fn has_document_marker_line(s: &str) -> bool {
         || ["\n---", "\n..."].into_iter().any(|marker| {
             s.contains(marker) && s.match_indices(marker).any(|(i, _)| is_marker(i + 1))
         })
+}
+
+/// Keys longer than this cannot be written as implicit keys.
+///
+/// [YAML 1.2.2 §8.2.2 "Block Mappings"](https://yaml.org/spec/1.2.2/#822-block-mappings): when
+/// the `?` indicator is omitted, the parser has to see past the implicit key to find the `:` that
+/// ends it, so such keys are limited to a single line and "must not span more than 1024 Unicode
+/// characters". Longer keys are written in explicit form instead.
+const MAX_IMPLICIT_KEY_LEN: usize = 1024;
+
+/// Whether `key` is too long to be written as an implicit key.
+///
+/// Only scalar keys can reach the limit: the other scalar types are written as a few bytes of
+/// text. Mapping and sequence keys are always written in explicit form, and the caller handles
+/// them separately.
+fn is_long_key(key: &Yaml) -> bool {
+    match key {
+        Yaml::Value(Scalar::String(s)) => written_len(s) > MAX_IMPLICIT_KEY_LEN,
+        Yaml::Representation(s, style, tag) => {
+            let quotes = if matches!(*style, saphyr_parser::ScalarStyle::Plain) {
+                0
+            } else {
+                2
+            };
+            let tag = tag.as_ref().map_or(0, |tag| tag_len(tag) + 1);
+            s.len() + quotes + tag > MAX_IMPLICIT_KEY_LEN
+        }
+        _ => false,
+    }
+}
+
+/// Length of `tag` once written, following its [`fmt::Display`] implementation.
+fn tag_len(tag: &saphyr_parser::Tag) -> usize {
+    if tag.handle == "!" {
+        1 + tag.suffix.len()
+    } else {
+        tag.handle.len() + 1 + tag.suffix.len()
+    }
+}
+
+/// Length of `s` once written as a scalar.
+///
+/// A string that can stay plain is written verbatim. Otherwise it is written double-quoted and
+/// escaped, which is never shorter, so the escaped length is the one that decides.
+fn written_len(s: &str) -> usize {
+    if s.len() > MAX_IMPLICIT_KEY_LEN || !need_quotes(s) {
+        return s.len();
+    }
+    2 + s.bytes().map(escaped_len).sum::<usize>()
+}
+
+/// Length of one byte of a double-quoted scalar once escaped, mirroring [`escape_str`].
+fn escaped_len(byte: u8) -> usize {
+    match byte {
+        b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
+        b'\x00'..=b'\x1f' | b'\x7f' => 6,
+        _ => 1,
+    }
 }
 
 /// Check if the string requires quoting.
