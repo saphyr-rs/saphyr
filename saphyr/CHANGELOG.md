@@ -3,12 +3,6 @@
 
 ## v0.5.0
 
-**Fixes**:
-
-- Mapping keys that resolve to `BadValue` (e.g. a scalar whose tag cannot be
-  parsed) no longer shift the mapping's keys and values: the `BadValue` key is
-  stored as a key like any other, and no value is dropped.
-
 **Changes**:
 
 - Update to [saphyr-parser v0.5.0](https://crates.io/crates/saphyr-parser/0.5.0).
@@ -16,6 +10,15 @@
 - Keys longer than 1024 in length are now written in explicit form, per
   [YAML 1.2.2 §8.2.2 "Block Mappings"](https://yaml.org/spec/1.2.2/#822-block-mappings).
   ([+169](https://github.com/saphyr-rs/saphyr/pull/169))
+
+**Fixes**:
+
+- `parse_representation()` now preserves nodes and non-core tags.
+  ([+170](https://github.com/saphyr-rs/saphyr/pull/170))
+
+- Mapping keys that resolve to `BadValue` (e.g. a scalar whose tag cannot be
+  parsed) no longer shift the mapping's keys and values: the `BadValue` key is
+  stored as a key like any other, and no value is dropped.
 
 
 ## v0.4.1
