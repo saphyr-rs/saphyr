@@ -96,8 +96,8 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
 
     /// If `self` is of the [`Self::Representation`] variant, parse it to the value.
     ///
-    /// If `self` was [`Self::Value`], [`Self::Sequence`], [`Self::Mapping`] or [`Self::Alias`]
-    /// upon calling, this function does nothing and returns `true`.
+    /// If `self` was [`Self::Value`], [`Self::Sequence`], [`Self::Mapping`], [`Self::Tagged`] or
+    /// [`Self::Alias`] upon calling, this function does nothing and returns `true`.
     ///
     /// If parsing fails, `*self` is assigned [`Self::BadValue`].
     ///
@@ -105,18 +105,31 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
     /// Returns `true` if `self` is successfully parsed, `false` otherwise.
     pub fn parse_representation(&mut self) -> bool {
         match self.take() {
-            Self::Representation(value, style, tag) => {
-                if let Some(scalar) =
-                    $scalartype::parse_from_cow_and_metadata(value.into(), style, tag.map(alloc::borrow::Cow::Owned).as_ref())
-                {
-                    *self = Self::Value(scalar);
+            Self::Representation(value, style, tag) => match tag {
+                Some(tag) if !tag.is_yaml_core_schema() => {
+                    let inner = $scalartype::parse_from_cow_and_metadata(value.into(), style, None)
+                        .map_or(Self::BadValue, Self::Value);
+                    *self = Self::Tagged(tag, alloc::boxed::Box::new(inner.into()));
                     true
-                } else {
-                    *self = Self::BadValue;
-                    false
                 }
+                tag => {
+                    if let Some(scalar) = $scalartype::parse_from_cow_and_metadata(
+                        value.into(),
+                        style,
+                        tag.map(alloc::borrow::Cow::Owned).as_ref(),
+                    ) {
+                        *self = Self::Value(scalar);
+                        true
+                    } else {
+                        *self = Self::BadValue;
+                        false
+                    }
+                }
+            },
+            other => {
+                *self = other;
+                true
             }
-            _ => true,
         }
     }
 
@@ -172,8 +185,8 @@ impl< $( $generic ),+ > $yaml $(where $($whereclause)+)? {
 
     /// If `self` is of the [`Self::Representation`] variant, parse it to the value.
     ///
-    /// If `self` was [`Self::Value`], [`Self::Sequence`], [`Self::Mapping`] or [`Self::Alias`]
-    /// upon calling, this function does nothing and returns `true`.
+    /// If `self` was [`Self::Value`], [`Self::Sequence`], [`Self::Mapping`], [`Self::Tagged`] or
+    /// [`Self::Alias`] upon calling, this function does nothing and returns `true`.
     ///
     /// If parsing fails, `*self` is assigned [`Self::BadValue`].
     ///
@@ -182,17 +195,13 @@ impl< $( $generic ),+ > $yaml $(where $($whereclause)+)? {
     pub fn parse_representation(&mut self) -> bool {
         match self.take() {
             Self::Representation(value, style, tag) => {
-                if let Some(scalar) =
-                    $scalartype::parse_from_cow_and_metadata(value.into(), style, tag.as_ref())
-                {
-                    *self = Self::Value(scalar);
-                    true
-                } else {
-                    *self = Self::BadValue;
-                    false
-                }
+                *self = Self::value_from_cow_and_metadata(value, style, tag.as_ref());
+                !self.is_badvalue()
             }
-            _ => true,
+            other => {
+                *self = other;
+                true
+            }
         }
     }
 
@@ -401,27 +410,23 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
     /// Returns `true` if all `self` and its children are successfully parsed, `false` otherwise.
     #[allow(clippy::unnecessary_fold)]
     pub fn parse_representation_recursive(&mut self) -> bool {
-        match self.take() {
-            mut zelf @ Self::Representation(..) => {
-                let succeeded = zelf.parse_representation();
-                *self = zelf;
-                succeeded
-            }
-            Self::Sequence(mut vec) => vec
+        match self {
+            Self::Representation(..) => self.parse_representation(),
+            Self::Sequence(vec) => vec
                 .iter_mut()
                 .map(|v| v.parse_representation_recursive())
                 // Using `all` here would short-circuit. We need a `fold` to continue parsing
                 // further nodes even if parsing one fails.
                 .fold(true, |a, b| a && b),
-            Self::Mapping(mut map) => {
+            Self::Mapping(map) => {
                 let mut succeeded = true;
                 // Keys are immutable. We cannot just do `map.iter_mut().map(...)`. We need to
                 // tear apart the hashmap to rebuild it.
                 let mut tmp = LinkedHashMap::default();
-                core::mem::swap(&mut tmp, &mut map);
+                core::mem::swap(&mut tmp, map);
 
                 // Turn the temporary into an iterator, call `parse_representation_recursive`
-                map = tmp
+                *map = tmp
                     .into_iter()
                     .map(|(mut k, mut v)| {
                         let a = k.parse_representation_recursive();
@@ -434,11 +439,10 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
                     })
                     // Then collect the result back to our map...
                     .collect::<LinkedHashMap<_, _, _>>();
-                // ... for reassigning into `self`.
-                *self = Self::Mapping(map);
                 succeeded
             }
-            _ => true,
+            Self::Tagged(_, node) => node.parse_representation_recursive(),
+            Self::Value(_) | Self::Alias(_) | Self::BadValue => true,
         }
     }
 
