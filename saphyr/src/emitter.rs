@@ -147,17 +147,16 @@ fn escape_single_quoted(wr: &mut dyn fmt::Write, v: &str) -> Result<(), fmt::Err
 
 /// Whether `v` can be written verbatim on a single line inside YAML single quotes.
 ///
-/// Line breaks (`\n`, `\r`) would be folded by YAML parsers, and non-printable ASCII control
-/// characters cannot be escaped in single-quoted scalars.
+/// Line breaks (`\n`, `\r`, U+0085, U+2028, U+2029) may be folded by YAML parsers, and
+/// non-printable characters cannot be escaped in single-quoted scalars.
 fn can_emit_single_quoted(v: &str) -> bool {
-    !v.bytes()
-        .any(|b| matches!(b, b'\x00'..=b'\x08' | b'\n'..=b'\x1f' | b'\x7f'))
+    char_traits::is_valid_single_quoted_scalar(v)
 }
 
 /// Whether `s` can be written faithfully by [`YamlEmitter::emit_literal_block`].
 ///
-/// Strings made solely of newlines (or empty) have no content line, and non-printable characters
-/// or carriage returns cannot round-trip through a literal block scalar.
+/// Strings made solely of newlines (or empty) have no content line, and non-printable characters,
+/// BOMs, or non-LF line breaks cannot portably round-trip through a literal block scalar.
 fn can_emit_literal_block(s: &str) -> bool {
     !s.trim_start_matches('\n').is_empty() && char_traits::is_valid_literal_block_scalar(s)
 }
