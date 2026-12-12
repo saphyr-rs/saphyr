@@ -127,6 +127,41 @@ fn escape_str(wr: &mut dyn fmt::Write, v: &str) -> Result<(), fmt::Error> {
     Ok(())
 }
 
+/// Write `v` as a single-line YAML single-quoted scalar, doubling embedded single quotes.
+fn escape_single_quoted(wr: &mut dyn fmt::Write, v: &str) -> Result<(), fmt::Error> {
+    wr.write_str("'")?;
+    let mut start = 0;
+    for (i, _) in v.match_indices('\'') {
+        if start < i {
+            wr.write_str(&v[start..i])?;
+        }
+        wr.write_str("''")?;
+        start = i + 1;
+    }
+    if start < v.len() {
+        wr.write_str(&v[start..])?;
+    }
+    wr.write_str("'")?;
+    Ok(())
+}
+
+/// Whether `v` can be written verbatim on a single line inside YAML single quotes.
+///
+/// Line breaks (`\n`, `\r`) would be folded by YAML parsers, and non-printable ASCII control
+/// characters cannot be escaped in single-quoted scalars.
+fn can_emit_single_quoted(v: &str) -> bool {
+    !v.bytes()
+        .any(|b| matches!(b, b'\x00'..=b'\x08' | b'\n'..=b'\x1f' | b'\x7f'))
+}
+
+/// Whether `s` can be written faithfully by [`YamlEmitter::emit_literal_block`].
+///
+/// Strings made solely of newlines (or empty) have no content line, and non-printable characters
+/// or carriage returns cannot round-trip through a literal block scalar.
+fn can_emit_literal_block(s: &str) -> bool {
+    !s.trim_start_matches('\n').is_empty() && char_traits::is_valid_literal_block_scalar(s)
+}
+
 impl<'a> YamlEmitter<'a> {
     /// Create a new emitter serializing into `writer`.
     pub fn new(writer: &'a mut dyn fmt::Write) -> Self {
@@ -247,13 +282,13 @@ impl<'a> YamlEmitter<'a> {
     }
 
     fn emit_node(&mut self, node: &Yaml) -> EmitResult {
-        self.emit_node_with_options(node, self.multiline, self.quoted_value)
+        self.emit_node_with_options(node, true, self.quoted_value)
     }
 
     fn emit_node_with_options(
         &mut self,
         node: &Yaml,
-        allow_multiline: bool,
+        allow_block: bool,
         quoted_value: bool,
     ) -> EmitResult {
         match *node {
@@ -262,7 +297,7 @@ impl<'a> YamlEmitter<'a> {
             Yaml::Value(Scalar::String(ref v)) => {
                 if quoted_value {
                     escape_str(self.writer, v)?;
-                } else if allow_multiline && self.should_emit_string_as_block(v) {
+                } else if allow_block && self.should_emit_string_as_block(v) {
                     self.emit_literal_block(v)?;
                 } else if need_quotes(v) {
                     escape_str(self.writer, v)?;
@@ -300,10 +335,21 @@ impl<'a> YamlEmitter<'a> {
                 }
                 match style {
                     saphyr_parser::ScalarStyle::Plain => write!(self.writer, "{v}")?,
-                    saphyr_parser::ScalarStyle::SingleQuoted => write!(self.writer, "'{v}'")?,
-                    saphyr_parser::ScalarStyle::DoubleQuoted => write!(self.writer, "\"{v}\"")?,
-                    saphyr_parser::ScalarStyle::Literal => todo!(),
-                    saphyr_parser::ScalarStyle::Folded => todo!(),
+                    saphyr_parser::ScalarStyle::SingleQuoted => {
+                        if can_emit_single_quoted(v) {
+                            escape_single_quoted(self.writer, v)?;
+                        } else {
+                            escape_str(self.writer, v)?;
+                        }
+                    }
+                    saphyr_parser::ScalarStyle::DoubleQuoted => escape_str(self.writer, v)?,
+                    saphyr_parser::ScalarStyle::Literal | saphyr_parser::ScalarStyle::Folded => {
+                        if allow_block && can_emit_literal_block(v) {
+                            self.emit_literal_block(v)?;
+                        } else {
+                            escape_str(self.writer, v)?;
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -335,7 +381,7 @@ impl<'a> YamlEmitter<'a> {
                     self.write_indent()?;
                     self.level -= 1;
                 }
-                self.emit_node_with_options(node.as_ref(), allow_multiline, quoted_value)
+                self.emit_node_with_options(node.as_ref(), allow_block, quoted_value)
             }
             // XXX(chenyh) Alias
             Yaml::Alias(_) => Ok(()),
@@ -466,7 +512,7 @@ impl<'a> YamlEmitter<'a> {
             }
             _ => {
                 write!(self.writer, " ")?;
-                self.emit_node_with_options(val, self.multiline, quoted_value)
+                self.emit_node_with_options(val, true, quoted_value)
             }
         }
     }
@@ -479,10 +525,7 @@ impl<'a> YamlEmitter<'a> {
     /// [`multiline`]: Self::multiline.
     #[must_use]
     fn should_emit_string_as_block(&self, s: &str) -> bool {
-        self.multiline
-            && s.contains('\n')
-            && !s.trim_start_matches('\n').is_empty()
-            && char_traits::is_valid_literal_block_scalar(s)
+        self.multiline && s.contains('\n') && can_emit_literal_block(s)
     }
 }
 
@@ -518,13 +561,22 @@ fn is_long_key(key: &Yaml) -> bool {
     match key {
         Yaml::Value(Scalar::String(s)) => written_len(s) > MAX_IMPLICIT_KEY_LEN,
         Yaml::Representation(s, style, tag) => {
-            let quotes = if matches!(*style, saphyr_parser::ScalarStyle::Plain) {
-                0
-            } else {
-                2
+            let tag_width = tag.as_ref().map_or(0, |tag| tag_len(tag) + 1);
+            let scalar_width = match *style {
+                saphyr_parser::ScalarStyle::Plain => s.len(),
+                saphyr_parser::ScalarStyle::SingleQuoted if can_emit_single_quoted(s) => {
+                    if s.len() > MAX_IMPLICIT_KEY_LEN {
+                        s.len()
+                    } else {
+                        2 + s.len() + s.bytes().filter(|&b| b == b'\'').count()
+                    }
+                }
+                saphyr_parser::ScalarStyle::SingleQuoted
+                | saphyr_parser::ScalarStyle::DoubleQuoted
+                | saphyr_parser::ScalarStyle::Literal
+                | saphyr_parser::ScalarStyle::Folded => escaped_str_len(s),
             };
-            let tag = tag.as_ref().map_or(0, |tag| tag_len(tag) + 1);
-            s.len() + quotes + tag > MAX_IMPLICIT_KEY_LEN
+            scalar_width + tag_width > MAX_IMPLICIT_KEY_LEN
         }
         _ => false,
     }
@@ -545,6 +597,15 @@ fn tag_len(tag: &saphyr_parser::Tag) -> usize {
 /// escaped, which is never shorter, so the escaped length is the one that decides.
 fn written_len(s: &str) -> usize {
     if s.len() > MAX_IMPLICIT_KEY_LEN || !need_quotes(s) {
+        return s.len();
+    }
+    escaped_str_len(s)
+}
+
+/// Length of `s` once written by [`escape_str`], short-circuiting if `s` already exceeds
+/// [`MAX_IMPLICIT_KEY_LEN`].
+fn escaped_str_len(s: &str) -> usize {
+    if s.len() > MAX_IMPLICIT_KEY_LEN {
         return s.len();
     }
     2 + s.bytes().map(escaped_len).sum::<usize>()
