@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
-use saphyr::{LoadableYamlNode, ScalarStyle, Yaml, YamlEmitter};
+use saphyr::{LoadableYamlNode, ScalarStyle, Yaml, YamlEmitter, YamlLoader};
+use saphyr_parser::Parser;
 
 #[allow(clippy::similar_names)]
 #[test]
@@ -561,4 +562,342 @@ fn test_emit_key_that_grows_when_quoted() {
         output.lines().any(|line| line.starts_with("? ")),
         "emitted: {output:?}"
     );
+}
+
+fn load_lazy(input: &str) -> Vec<Yaml<'_>> {
+    let mut loader = YamlLoader::<Yaml>::default();
+    loader.early_parse(false);
+    Parser::new_from_str(input)
+        .load(&mut loader, true)
+        .expect("lazy load failed");
+    loader.into_documents()
+}
+
+fn assert_lazy_roundtrip_value(input: &str) -> String {
+    let lazy_docs = load_lazy(input);
+    let eager_docs = Yaml::load_from_str(input).expect("eager load failed");
+    assert_eq!(lazy_docs.len(), 1);
+    assert_eq!(eager_docs.len(), 1);
+
+    let mut emitted = String::new();
+    YamlEmitter::new(&mut emitted)
+        .dump(&lazy_docs[0])
+        .expect("dump failed");
+
+    let reparsed = Yaml::load_from_str(&emitted).unwrap_or_else(|err| {
+        panic!("re-parse failed for input {input:?}, emitted {emitted:?}: {err}")
+    });
+    assert_eq!(
+        reparsed, eager_docs,
+        "value mismatch for input {input:?}, emitted {emitted:?}"
+    );
+    emitted
+}
+
+#[test]
+fn test_emit_representation_all_scalar_styles() {
+    let plain = assert_lazy_roundtrip_value("hello world");
+    assert_eq!(plain, "---\nhello world");
+
+    let single = assert_lazy_roundtrip_value("'it''s a test'");
+    assert_eq!(single, "---\n'it''s a test'");
+
+    let double = assert_lazy_roundtrip_value(r#""a\"b\\c""#);
+    assert_eq!(double, "---\n\"a\\\"b\\\\c\"");
+
+    let literal = assert_lazy_roundtrip_value("|\n  line1\n  line2\n");
+    assert_eq!(literal, "---\n|\nline1\nline2\n");
+
+    let folded = assert_lazy_roundtrip_value(">\n  line1\n  line2\n\n  line3\n");
+    assert_eq!(folded, "---\n|\nline1 line2\nline3\n");
+}
+
+#[test]
+fn test_emit_representation_quoted_edge_cases() {
+    for input in [
+        "''",
+        "''''",
+        "''''''",
+        "'a\"b\\c'",
+        "'tab\there'",
+        "'line1\n\nline2'",
+        r#""""#,
+        r#""only \"quotes\" and \\backslashes\\""#,
+        r#""controls:\n\t\r\0\x07\x7f""#,
+    ] {
+        assert_lazy_roundtrip_value(input);
+    }
+
+    // Programmatically constructed SingleQuoted with control characters falls back to double-quoted
+    // escapes so the value still round-trips.
+    for value in ["a\nb", "a\r\nb", "a\0b", "a\x07b", "a\x7fb"] {
+        let rep = Yaml::Representation(Cow::Borrowed(value), ScalarStyle::SingleQuoted, None);
+        let mut emitted = String::new();
+        YamlEmitter::new(&mut emitted).dump(&rep).unwrap();
+        let reparsed = Yaml::load_from_str(&emitted).unwrap();
+        assert_eq!(
+            reparsed[0],
+            Yaml::Value(saphyr::Scalar::String(Cow::Borrowed(value))),
+            "value {value:?}, emitted {emitted:?}"
+        );
+    }
+}
+
+#[test]
+fn test_emit_representation_block_scalar_edge_cases() {
+    for input in [
+        // Literal chomping modes
+        "|-\n  line1\n  line2",
+        "|\n  line1\n  line2\n",
+        "|+\n  line1\n  line2\n\n",
+        "|-\n  single line",
+        // Leading whitespace and document markers
+        "|2\n   indented\n  normal\n",
+        "|\n  ---\n  ...\n",
+        // Empty and newline-only block scalars
+        "|\n",
+        "|-\n",
+        "|+\n\n",
+        "|+\n\n\n",
+        // Whitespace-only content lines
+        "|2-\n   ",
+        "|2\n   \n",
+        "|2+\n   \n\n",
+        // Folded chomping modes and multi-line paragraphs
+        ">-\n  line1\n  line2",
+        ">\n  line1\n  line2\n",
+        ">+\n  line1\n  line2\n\n",
+        ">\n  para1 line1\n  para1 line2\n\n  para2\n\n    more indented\n  back\n",
+        ">\n",
+        ">+\n\n",
+    ] {
+        assert_lazy_roundtrip_value(input);
+    }
+
+    // Programmatically constructed Literal/Folded with non-block characters falls back to
+    // double-quoted escapes so the value still round-trips.
+    for style in [ScalarStyle::Literal, ScalarStyle::Folded] {
+        for value in ["a\r\nb", "a\0b", "a\x07b", "a\u{feff}b"] {
+            let rep = Yaml::Representation(Cow::Borrowed(value), style, None);
+            let mut emitted = String::new();
+            YamlEmitter::new(&mut emitted).dump(&rep).unwrap();
+            let reparsed = Yaml::load_from_str(&emitted).unwrap();
+            assert_eq!(
+                reparsed[0],
+                Yaml::Value(saphyr::Scalar::String(Cow::Borrowed(value))),
+                "style {style:?}, value {value:?}, emitted {emitted:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_emit_representation_nested_and_tagged() {
+    let input = r#"---
+plain: hello world
+number: 42
+single: 'it''s a test'
+double: "a\"b\\c"
+literal_clip: |
+  line1
+  line2
+literal_strip: |-
+  no trailing newline
+literal_keep: |+
+  two trailing newlines
+
+folded: >
+  folded
+  paragraph
+
+  second paragraph
+tagged_single: !custom 'a''b'
+tagged_double: !custom "a\"b\\c"
+tagged_literal: !custom |
+  tagged
+  block
+seq:
+  - 'o''clock'
+  - "quote\"slash\\"
+  - |
+    seq literal
+  - >
+    seq
+    folded
+  - |+
+    trailing
+
+  - after keep
+  - |+
+    end keep
+
+"#;
+    assert_lazy_roundtrip_value(input);
+}
+
+#[test]
+fn test_emit_representation_mapping_keys() {
+    let input = r#"---
+? |
+  key1
+  key2
+: literal_key_val
+? >
+  folded
+  key
+: folded_key_val
+'single''key': single_val
+"double\"key\\here": double_val
+"#;
+    assert_lazy_roundtrip_value(input);
+
+    // A Representation key whose escaped form exceeds the 1024-char implicit key limit must be
+    // emitted in explicit form.
+    for (style, key) in [
+        (ScalarStyle::DoubleQuoted, "\u{1}".repeat(200)),
+        (ScalarStyle::SingleQuoted, "'".repeat(600)),
+        (ScalarStyle::Literal, "a\n".repeat(400)),
+    ] {
+        let mut map = saphyr::Mapping::new();
+        map.insert(
+            Yaml::Representation(Cow::Owned(key.clone()), style, None),
+            Yaml::Representation(Cow::Borrowed("1"), ScalarStyle::Plain, None),
+        );
+        let yaml = Yaml::Mapping(map);
+
+        let mut output = String::new();
+        YamlEmitter::new(&mut output).dump(&yaml).unwrap();
+        assert!(
+            output.lines().any(|line| line.starts_with("? ")),
+            "style {style:?}, emitted: {output:?}"
+        );
+        let reparsed = Yaml::load_from_str(&output).unwrap();
+        let mut expected_map = saphyr::Mapping::new();
+        expected_map.insert(
+            Yaml::Value(saphyr::Scalar::String(Cow::Owned(key))),
+            Yaml::Value(saphyr::Scalar::Integer(1)),
+        );
+        assert_eq!(reparsed[0], Yaml::Mapping(expected_map));
+    }
+}
+
+#[test]
+fn test_emit_representation_single_quoted_unicode_breaks_and_non_printable() {
+    // Unicode line breaks (U+0085 NEL, U+2028 LS, U+2029 PS) and non-printable characters
+    // outside YAML 1.2's c-printable set must not be emitted raw inside single quotes.
+    for value in [
+        "a\u{0085}b",
+        "a\u{2028}b",
+        "a\u{2029}b",
+        "a\u{0080}b",
+        "a\u{009f}b",
+        "a\u{fffe}b",
+        "a\u{ffff}b",
+    ] {
+        let rep = Yaml::Representation(Cow::Borrowed(value), ScalarStyle::SingleQuoted, None);
+        let mut emitted = String::new();
+        YamlEmitter::new(&mut emitted).dump(&rep).unwrap();
+
+        let reparsed = Yaml::load_from_str(&emitted).unwrap();
+        assert_eq!(
+            reparsed[0],
+            Yaml::Value(saphyr::Scalar::String(Cow::Borrowed(value))),
+            "value {value:?}, emitted {emitted:?}"
+        );
+
+        let body = emitted
+            .strip_prefix("---\n")
+            .expect("missing document start marker");
+        assert!(
+            !body.starts_with('\''),
+            "expected fallback from single-quoted for {value:?}, got {emitted:?}"
+        );
+        assert!(
+            body.starts_with('"') && body.ends_with('"'),
+            "expected double-quoted fallback for {value:?}, got {emitted:?}"
+        );
+    }
+
+    // Printable non-ASCII characters (including NBSP, BOM, CJK, emoji) may still be single-quoted.
+    for value in ["héllo 'world' 日本語 😀", "a\u{00a0}b", "a\u{feff}b"] {
+        let rep = Yaml::Representation(Cow::Borrowed(value), ScalarStyle::SingleQuoted, None);
+        let mut emitted = String::new();
+        YamlEmitter::new(&mut emitted).dump(&rep).unwrap();
+
+        let body = emitted
+            .strip_prefix("---\n")
+            .expect("missing document start marker");
+        assert!(
+            body.starts_with('\'') && body.ends_with('\''),
+            "expected single-quoted for printable {value:?}, got {emitted:?}"
+        );
+        let reparsed = Yaml::load_from_str(&emitted).unwrap();
+        assert_eq!(
+            reparsed[0],
+            Yaml::Value(saphyr::Scalar::String(Cow::Borrowed(value))),
+            "value {value:?}, emitted {emitted:?}"
+        );
+    }
+}
+
+#[test]
+fn test_emit_representation_block_scalar_unicode_breaks() {
+    // Unicode line breaks (U+0085 NEL, U+2028 LS, U+2029 PS) inside literal block scalars are not
+    // portable across YAML parsers that treat them as line breaks (which normalize them or fail on
+    // unindented continuation text). Both Literal and Folded representations must fall back to
+    // double-quoted output.
+    for style in [ScalarStyle::Literal, ScalarStyle::Folded] {
+        for value in [
+            "a\u{0085}b",
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "line1\na\u{0085}b\n",
+            "line1\na\u{2028}b\n",
+            "line1\na\u{2029}b\n",
+        ] {
+            let rep = Yaml::Representation(Cow::Borrowed(value), style, None);
+            let mut emitted = String::new();
+            YamlEmitter::new(&mut emitted).dump(&rep).unwrap();
+
+            let reparsed = Yaml::load_from_str(&emitted).unwrap();
+            assert_eq!(
+                reparsed[0],
+                Yaml::Value(saphyr::Scalar::String(Cow::Borrowed(value))),
+                "style {style:?}, value {value:?}, emitted {emitted:?}"
+            );
+
+            let body = emitted
+                .strip_prefix("---\n")
+                .expect("missing document start marker");
+            assert!(
+                !body.starts_with('|'),
+                "expected fallback from literal block for {style:?} {value:?}, got {emitted:?}"
+            );
+            assert!(
+                body.starts_with('"') && body.ends_with('"'),
+                "expected double-quoted fallback for {style:?} {value:?}, got {emitted:?}"
+            );
+
+            // Also verify when nested as a mapping value.
+            let mut map = saphyr::Mapping::new();
+            map.insert(
+                Yaml::Representation(Cow::Borrowed("k"), ScalarStyle::Plain, None),
+                rep,
+            );
+            let yaml = Yaml::Mapping(map);
+            let mut map_emitted = String::new();
+            YamlEmitter::new(&mut map_emitted).dump(&yaml).unwrap();
+
+            let map_reparsed = Yaml::load_from_str(&map_emitted).unwrap();
+            assert_eq!(
+                map_reparsed[0]["k"],
+                Yaml::Value(saphyr::Scalar::String(Cow::Borrowed(value))),
+                "mapping style {style:?}, value {value:?}, emitted {map_emitted:?}"
+            );
+            assert!(
+                !map_emitted.contains("k: |"),
+                "expected fallback from literal block in mapping for {style:?} {value:?}, got {map_emitted:?}"
+            );
+        }
+    }
 }
