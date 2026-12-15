@@ -13,6 +13,10 @@
 
 - `hashbrown` was updated to `v0.17.2`.
 
+- Tagged keys are written in explicit form when the tag, the space after it and the
+  key together are longer than 1024 characters.
+  ([+174](https://github.com/saphyr-rs/saphyr/pull/174))
+
 **Fixes**:
 
 - `parse_representation()` now preserves nodes and non-core tags.
