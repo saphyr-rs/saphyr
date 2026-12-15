@@ -14,6 +14,14 @@ use crate::{Mapping, Yaml};
 #[cfg(feature = "encoding")]
 use alloc::sync::Arc;
 
+/// An open collection being loaded: (current node, `anchor_id`, tag, `node_count`, `height`).
+///
+/// `node_count` is the number of nodes in the collection's subtree, which aliases of it consume
+/// from the alias budget. `height` is the number of levels of the subtree, counting the
+/// collection itself. A `Tagged` wrapper added when the collection ends counts as one more
+/// level.
+type DocStackEntry<'input, Node> = (Node, usize, Option<Cow<'input, Tag>>, usize, usize);
+
 /// Main structure for parsing YAML.
 ///
 /// The `YamlLoader` may load raw YAML documents or add metadata if needed. The type of the `Node`
@@ -29,8 +37,7 @@ where
     /// The different YAML documents that are loaded.
     docs: Vec<Node>,
     // states
-    // (current node, anchor_id, tag, node_count) tuple
-    doc_stack: Vec<(Node, usize, Option<Cow<'input, Tag>>, usize)>,
+    doc_stack: Vec<DocStackEntry<'input, Node>>,
     // (current key, marker at which the key started, key node_count) tuple
     //
     // The key is `None` when no key has been parsed yet for the current mapping
@@ -38,13 +45,18 @@ where
     // legitimately be a `BadValue` node (e.g. a scalar whose tag cannot be
     // parsed), and using the value as the sentinel would shift keys and values.
     key_stack: Vec<(Option<Node>, Marker, usize)>,
-    // anchor_id -> (node, node_count)
-    anchor_map: BTreeMap<usize, (Node, usize)>,
+    // Number of levels the open collections in `doc_stack` take up in the loaded tree,
+    // counting the `Tagged` wrapper of a tagged collection as a level of its own.
+    open_depth: usize,
+    // anchor_id -> (node, node_count, height)
+    anchor_map: BTreeMap<usize, (Node, usize, usize)>,
     marker: PhantomData<&'input u32>,
     /// See [`Self::early_parse()`]
     early_parse: bool,
     /// See [`Self::alias_limit()`]
     alias_limit: usize,
+    /// See [`Self::alias_depth_limit()`]
+    alias_depth_limit: usize,
     /// See [`Self::allow_duplicate_keys()`]
     allow_duplicate_keys: bool,
     /// The first error that was encountered while loading, if any.
@@ -58,6 +70,19 @@ where
 /// limit, a handful of nested anchors can be crafted to expand into an exponential number
 /// of nodes (a "billion laughs" attack), exhausting memory.
 const DEFAULT_ALIAS_LIMIT: usize = 100_000;
+
+/// Default maximum nesting depth of a node produced by alias expansion, used unless
+/// [`YamlLoader::alias_depth_limit`] overrides it.
+///
+/// Resolving an [`Event::Alias`] inserts a copy of the anchor's subtree at the alias's
+/// position, which adds the anchor's height to the alias's depth. The parser bounds the
+/// nesting of the input, but a chain of anchors, each aliasing the previous one from deep
+/// inside its own nesting, multiplies the depth of the loaded tree with every link. Cloning,
+/// dropping, comparing, hashing or emitting such a tree recurses once per level and
+/// overflows the stack; cloning nested mappings overflows a 2 MiB thread stack from roughly
+/// 800 levels in debug builds. At this limit, loading and using such a tree stays within
+/// 2 MiB.
+const DEFAULT_ALIAS_DEPTH_LIMIT: usize = 512;
 
 /// A trait providing methods used by the [`YamlLoader`].
 ///
@@ -315,6 +340,25 @@ where
         self.alias_limit = alias_limit;
     }
 
+    /// Set the maximum nesting depth of a node produced by anchor alias expansion.
+    ///
+    /// Resolving an [`Event::Alias`] inserts a copy of the anchor's subtree at the position of
+    /// the alias. A chain of anchors, each aliasing the previous one from deep inside its own
+    /// nesting, can make the loaded tree far deeper than the input, beyond the nesting limits
+    /// of the parser. Cloning, dropping, comparing, hashing or emitting such a tree recurses
+    /// once per level and overflows the stack.
+    ///
+    /// Loading fails with a [`ScanError`] when an alias would place a node deeper than this
+    /// limit, counting the root of the document as depth 1. Defaults to `512`. Nesting that
+    /// does not come from aliases is bounded by the parser instead (see
+    /// [`ParseOptions::max_block_depth`]), so an alias is also rejected when it is used more
+    /// than 512 levels deep in such a document, even if the anchor itself is small.
+    ///
+    /// [`ParseOptions::max_block_depth`]: saphyr_parser::ParseOptions::max_block_depth
+    pub fn alias_depth_limit(&mut self, alias_depth_limit: usize) {
+        self.alias_depth_limit = alias_depth_limit;
+    }
+
     /// Return the document nodes from `self`, consuming it in the process.
     #[must_use]
     pub fn into_documents(self) -> Vec<Node> {
@@ -359,18 +403,22 @@ where
                 }
             }
             Event::SequenceStart(aid, tag) => {
+                self.open_depth = self.open_depth.saturating_add(levels(tag.as_ref()));
                 self.doc_stack.push((
                     Node::from_bare_yaml(Yaml::Sequence(Vec::new())).with_start_marker(mark),
                     aid,
                     tag,
                     1,
+                    1,
                 ));
             }
             Event::MappingStart(aid, tag) => {
+                self.open_depth = self.open_depth.saturating_add(levels(tag.as_ref()));
                 self.doc_stack.push((
                     Node::from_bare_yaml(Yaml::Mapping(Mapping::new())).with_start_marker(mark),
                     aid,
                     tag,
+                    1,
                     1,
                 ));
                 self.key_stack.push((None, mark, 0));
@@ -380,16 +428,22 @@ where
                     self.key_stack.pop().unwrap();
                 }
 
-                let (mut node, anchor_id, tag, node_count) = self.doc_stack.pop().unwrap();
+                let (mut node, anchor_id, tag, node_count, mut height) =
+                    self.doc_stack.pop().unwrap();
+                self.open_depth = self.open_depth.saturating_sub(levels(tag.as_ref()));
                 node = node.with_end_marker(mark);
                 if let Some(tag) = tag {
                     if !tag.is_yaml_core_schema() {
                         node = node.into_tagged(tag);
+                        // The `Tagged` wrapper is one more level of nesting.
+                        height = height.saturating_add(1);
                     }
                 }
-                self.insert_new_node(node, node_count, anchor_id, None, mark)?;
+                self.insert_new_node(node, node_count, height, anchor_id, None, mark)?;
             }
             Event::Scalar(v, style, aid, tag) => {
+                // A scalar with a non-core tag may be wrapped in `Tagged`, which adds a level.
+                let height = levels(tag.as_ref());
                 let node = if self.early_parse {
                     Yaml::value_from_cow_and_metadata(v, style, tag.as_ref())
                 } else {
@@ -398,14 +452,15 @@ where
                 self.insert_new_node(
                     Node::from_bare_yaml(node).with_span(span),
                     1,
+                    height,
                     aid,
                     tag,
                     mark,
                 )?;
             }
             Event::Alias(id) => {
-                let (node, node_count) = self.resolve_alias(id, mark);
-                self.insert_new_node(node.with_span(span), node_count, 0, None, mark)?;
+                let (node, node_count, height) = self.resolve_alias(id, mark);
+                self.insert_new_node(node.with_span(span), node_count, height, 0, None, mark)?;
             }
         }
         Ok(())
@@ -415,6 +470,7 @@ where
         &mut self,
         mut node: Node,
         node_count: usize,
+        height: usize,
         anchor_id: usize,
         tag: Option<Cow<'input, Tag>>,
         mark: Marker,
@@ -422,9 +478,10 @@ where
         // valid anchor id starts from 1
         if anchor_id > 0 {
             self.anchor_map
-                .insert(anchor_id, (node.clone(), node_count));
+                .insert(anchor_id, (node.clone(), node_count, height));
         }
-        if let Some((parent_node, _, _, parent_count)) = self.doc_stack.last_mut() {
+        if let Some((parent_node, _, _, parent_count, parent_height)) = self.doc_stack.last_mut() {
+            *parent_height = (*parent_height).max(height.saturating_add(1));
             if let Some(tag) = tag {
                 if (node.is_sequence() || node.is_mapping()) && !tag.is_yaml_core_schema() {
                     node = node.into_tagged(tag);
@@ -453,39 +510,59 @@ where
                 }
             }
         } else {
-            self.doc_stack.push((node, anchor_id, tag, node_count));
+            self.doc_stack
+                .push((node, anchor_id, tag, node_count, height));
         }
         Ok(())
     }
 
     /// Resolve an [`Event::Alias`] by cloning the referenced anchor's subtree.
     ///
-    /// Returns a `BadValue` node, without cloning, if the anchor is unknown or if cloning
-    /// it would push the total number of alias-produced nodes past `self.alias_limit`
-    /// (in which case `self.error` is set, once). Each anchor's cumulative node count—including
+    /// Returns a `BadValue` node, without cloning, if the anchor is unknown, if cloning
+    /// it would push the total number of alias-produced nodes past `self.alias_limit`, or if
+    /// the copy would nest nodes deeper than `self.alias_depth_limit` (in which case
+    /// `self.error` is set, once). Each anchor's cumulative node count—including
     /// mapping keys (and any overwritten duplicate entries) as well as values and sequence
     /// elements—is tracked while the anchor is built, so the budget check is O(1) and cannot
     /// be bypassed via key-side fan-out. See
     /// <https://github.com/saphyr-rs/saphyr/issues/109> and
     /// <https://github.com/saphyr-rs/saphyr/issues/167>.
-    fn resolve_alias(&mut self, id: usize, mark: Marker) -> (Node, usize) {
+    fn resolve_alias(&mut self, id: usize, mark: Marker) -> (Node, usize, usize) {
         if self.error.is_some() {
-            return (Node::from_bare_yaml(Yaml::BadValue), 1);
+            return (Node::from_bare_yaml(Yaml::BadValue), 1, 1);
         }
-        let Some((existing, node_count)) = self.anchor_map.get(&id) else {
-            return (Node::from_bare_yaml(Yaml::BadValue), 1);
+        let Some((existing, node_count, height)) = self.anchor_map.get(&id) else {
+            return (Node::from_bare_yaml(Yaml::BadValue), 1, 1);
         };
-        let node_count = *node_count;
+        let (node_count, height) = (*node_count, *height);
+        // The open collections in `doc_stack` are the ancestors of the alias.
+        if self.open_depth.saturating_add(height) > self.alias_depth_limit {
+            self.error = Some(ScanError::new_str(
+                mark,
+                "alias expansion exceeded the maximum nesting depth",
+            ));
+            return (Node::from_bare_yaml(Yaml::BadValue), 1, 1);
+        }
         if let Some(remaining) = self.alias_limit.checked_sub(node_count) {
             self.alias_limit = remaining;
-            (existing.clone(), node_count)
+            (existing.clone(), node_count, height)
         } else {
             self.error = Some(ScanError::new_str(
                 mark,
                 "alias expansion exceeded the maximum node budget (possible billion-laughs attack)",
             ));
-            (Node::from_bare_yaml(Yaml::BadValue), 1)
+            (Node::from_bare_yaml(Yaml::BadValue), 1, 1)
         }
+    }
+}
+
+/// The number of levels a node with the given tag takes up in the loaded tree: 2 if a non-core
+/// tag wraps it in a `Tagged` node, 1 otherwise.
+fn levels(tag: Option<&Cow<'_, Tag>>) -> usize {
+    if tag.is_some_and(|tag| !tag.is_yaml_core_schema()) {
+        2
+    } else {
+        1
     }
 }
 
@@ -499,10 +576,12 @@ where
             docs: vec![],
             doc_stack: vec![],
             key_stack: vec![],
+            open_depth: 0,
             anchor_map: BTreeMap::new(),
             marker: PhantomData,
             early_parse: true,
             alias_limit: DEFAULT_ALIAS_LIMIT,
+            alias_depth_limit: DEFAULT_ALIAS_DEPTH_LIMIT,
             allow_duplicate_keys: false,
             error: None,
         }

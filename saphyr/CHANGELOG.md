@@ -21,6 +21,9 @@
 - Integer keys are now supported when using `get(..)` to access mapping values.
   ([+182](https://github.com/saphyr-rs/saphyr/pull/182))
 
+- The nesting depth produced by alias expansion is now capped to prevent stack memory
+  exhaustion caused by chained anchors.
+
 **Fixes**:
 
 - `parse_representation()` now preserves nodes and non-core tags.
