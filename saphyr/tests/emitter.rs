@@ -543,6 +543,59 @@ fn test_emit_long_key_in_nested_mapping() {
 }
 
 #[test]
+fn test_emit_long_tagged_keys_round_trip() {
+    // The tag and the space after it count towards the 1024-character limit of implicit keys.
+    // `!t ` takes 3 characters, so a 1021-character string still fits.
+    for len in [1020, 1021, 1022, 1100] {
+        let input = format!("? !t {}\n: 1\n", "x".repeat(len));
+        let docs = Yaml::load_from_str(&input).unwrap();
+
+        let mut output = String::new();
+        YamlEmitter::new(&mut output).dump(&docs[0]).unwrap();
+
+        let explicit_key = output.lines().any(|line| line.starts_with("? "));
+        assert_eq!(
+            explicit_key,
+            len > 1021,
+            "key of {len} characters, emitted: {output:?}"
+        );
+        assert_eq!(
+            Yaml::load_from_str(&output).unwrap()[0],
+            docs[0],
+            "key of {len} characters, emitted: {output:?}"
+        );
+    }
+}
+
+#[test]
+fn test_emit_long_tagged_non_string_keys_round_trip() {
+    // Tagged keys of other scalar types are short, but a long tag can still push them past the
+    // limit. Each value below is written back as it is, so `!`, the tag, a space and the value
+    // fit in an implicit key up to exactly 1024 characters.
+    for value in ["1", "1.5", "2.0", "-.inf", ".nan", "~", "true", "false"] {
+        for width in [1024, 1025] {
+            let tag = "t".repeat(width - 2 - value.len());
+            let input = format!("? !{tag} {value}\n: 1\n");
+            let docs = Yaml::load_from_str(&input).unwrap();
+
+            let mut output = String::new();
+            YamlEmitter::new(&mut output).dump(&docs[0]).unwrap();
+
+            assert_eq!(
+                output.lines().any(|line| line.starts_with("? ")),
+                width > 1024,
+                "key {value:?} of width {width}, emitted: {output:?}"
+            );
+            assert_eq!(
+                Yaml::load_from_str(&output).unwrap()[0],
+                docs[0],
+                "key {value:?} of width {width}, emitted: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_emit_key_that_grows_when_quoted() {
     // Control characters are written as six-byte escapes, so this key is 200 bytes long but
     // 1200 bytes wide once emitted. It has to go out in explicit form even though the string
