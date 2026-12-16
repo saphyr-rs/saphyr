@@ -20,6 +20,12 @@
   `ParseOptions` struct. The recursion limit defaults to `256`.
   ([+157](https://github.com/saphyr-rs/saphyr/pull/157))
 
+**Fixes**:
+
+- Anchors previously persisted across multiple documents. Anchors are now reset
+  across document boundaries when parsing.
+  ([+173](https://github.com/saphyr-rs/saphyr/pull/173))
+
 
 ## v0.4.1
 
