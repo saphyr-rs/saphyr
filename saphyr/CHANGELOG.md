@@ -27,6 +27,10 @@
   literal block strings.
   ([+172](https://github.com/saphyr-rs/saphyr/pull/172))
 
+- Tagged mappings and sequences used as mapping keys are written in explicit form (`? key`),
+  like untagged ones. They were written as implicit keys, which either failed to parse or read
+  back as a different document.
+
 
 ## v0.4.1
 
