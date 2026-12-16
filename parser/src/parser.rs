@@ -528,8 +528,6 @@ impl<'input, T: Input> Parser<'input, T> {
                 recv.on_event(ev, span);
                 return Ok(());
             }
-            // clear anchors before a new document
-            self.anchors.clear();
             self.load_document(ev, span, recv)?;
             if !multi {
                 break;
@@ -846,6 +844,7 @@ impl<'input, T: Input> Parser<'input, T> {
             Token(span, _) => span,
         };
 
+        self.anchors.clear();
         if !self.options.keep_tags {
             self.tags.clear();
         }
