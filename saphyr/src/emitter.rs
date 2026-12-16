@@ -330,7 +330,7 @@ impl<'a> YamlEmitter<'a> {
             Yaml::Value(Scalar::Null) | Yaml::BadValue => Ok(write!(self.writer, "~")?),
             Yaml::Representation(ref v, style, ref tag) => {
                 if let Some(tag) = tag {
-                    write!(self.writer, "{} ", tag.as_ref())?;
+                    write!(self.writer, "{} ", WrittenTag(tag))?;
                 }
                 match style {
                     saphyr_parser::ScalarStyle::Plain => write!(self.writer, "{v}")?,
@@ -353,7 +353,7 @@ impl<'a> YamlEmitter<'a> {
                 Ok(())
             }
             Yaml::Tagged(ref tag, ref node) => {
-                write!(self.writer, "{} ", tag.as_ref())?;
+                write!(self.writer, "{} ", WrittenTag(tag))?;
                 // We need to insert a newline after the tag in the following cases:
                 //   - We have a non-empty sequence or mapping. `emit_sequence` and `emit_mapping`
                 //     do not add that extra newline at the beginning.
@@ -581,13 +581,92 @@ fn is_long_key(key: &Yaml) -> bool {
     }
 }
 
-/// Length of `tag` once written, following its [`fmt::Display`] implementation.
+/// Length of `tag` once written by [`WrittenTag`].
 fn tag_len(tag: &saphyr_parser::Tag) -> usize {
-    if tag.handle == "!" {
-        1 + tag.suffix.len()
-    } else {
-        tag.handle.len() + 1 + tag.suffix.len()
+    format!("{}", WrittenTag(tag)).len()
+}
+
+/// The YAML core schema prefix, written with the secondary tag handle `!!`.
+const CORE_SCHEMA_PREFIX: &str = "tag:yaml.org,2002:";
+
+/// Writes a tag in a form that the parser reads back as the same tag.
+///
+/// The parser does not keep the handle the tag was written with. It resolves `!!` and the handles
+/// declared with `%TAG` to their prefix (`!!str` is stored as `tag:yaml.org,2002:` + `str`), keeps
+/// only the primary handle `!` as is, stores verbatim tags (`!<tag:example.com,2000:x>`) and the
+/// non-specific tag `!` with an empty handle, and decodes `%XX` escapes in the suffix. The
+/// [`fmt::Display`] implementation of [`Tag`](saphyr_parser::Tag) writes `handle!suffix`, which
+/// is only valid YAML for the primary handle.
+struct WrittenTag<'a>(&'a saphyr_parser::Tag);
+
+impl fmt::Display for WrittenTag<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let saphyr_parser::Tag { handle, suffix } = self.0;
+        if handle.is_empty() && suffix == "!" {
+            // The non-specific tag `!`.
+            f.write_str("!")
+        } else if handle == "!" {
+            f.write_str("!")?;
+            write_uri_escaped(f, suffix, true)
+        } else if (handle == CORE_SCHEMA_PREFIX || handle == "!!") && !suffix.is_empty() {
+            // `!!` alone is not a tag, so an empty suffix goes out as a verbatim tag.
+            f.write_str("!!")?;
+            write_uri_escaped(f, suffix, true)
+        } else if handle == "!!" {
+            f.write_str("!<")?;
+            write_uri_escaped(f, CORE_SCHEMA_PREFIX, false)?;
+            f.write_str(">")
+        } else {
+            f.write_str("!<")?;
+            write_uri_escaped(f, handle, false)?;
+            write_uri_escaped(f, suffix, false)?;
+            f.write_str(">")
+        }
     }
+}
+
+/// Write `s` as the characters of a tag, escaping the others as `%XX` UTF-8 bytes.
+///
+/// A verbatim tag may hold any URI character ([YAML 1.2.2 §6.9.1 "Node
+/// Tags"](https://yaml.org/spec/1.2.2/#691-node-tags)). The suffix of a tag shorthand may not hold
+/// `!` or the flow indicators `,[]{}` either. `%` is always escaped: the parser decodes escapes.
+fn write_uri_escaped(f: &mut fmt::Formatter<'_>, s: &str, shorthand: bool) -> fmt::Result {
+    for c in s.chars() {
+        let allowed = match c {
+            '0'..='9'
+            | 'a'..='z'
+            | 'A'..='Z'
+            | '-'
+            | '#'
+            | ';'
+            | '/'
+            | '?'
+            | ':'
+            | '@'
+            | '&'
+            | '='
+            | '+'
+            | '$'
+            | '_'
+            | '.'
+            | '~'
+            | '*'
+            | '\''
+            | '('
+            | ')' => true,
+            '!' | ',' | '[' | ']' => !shorthand,
+            _ => false,
+        };
+        if allowed {
+            fmt::Write::write_char(f, c)?;
+        } else {
+            let mut buf = [0u8; 4];
+            for byte in c.encode_utf8(&mut buf).bytes() {
+                write!(f, "%{byte:02X}")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Length of `s` once written as a scalar.
