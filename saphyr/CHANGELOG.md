@@ -20,6 +20,13 @@
   parsed) no longer shift the mapping's keys and values: the `BadValue` key is
   stored as a key like any other, and no value is dropped.
 
+- Representation scalars are now emitted with escaping and block support.
+  ([+172](https://github.com/saphyr-rs/saphyr/pull/172))
+
+- Unicode line breaks and non-printables are now rejected in single-quoted and
+  literal block strings.
+  ([+172](https://github.com/saphyr-rs/saphyr/pull/172))
+
 
 ## v0.4.1
 
