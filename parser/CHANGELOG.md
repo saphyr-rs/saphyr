@@ -20,6 +20,11 @@
   `ParseOptions` struct. The recursion limit defaults to `256`.
   ([+157](https://github.com/saphyr-rs/saphyr/pull/157))
 
+**Fixes**:
+
+- `%XX` escapes in tags are decoded as UTF-8 bytes. `!a%C3%A9` was read as `!a쎩` instead of
+  `!aé`, and escaped three- and four-byte characters such as `%E2%82%AC` (`€`) were rejected.
+
 
 ## v0.4.1
 
