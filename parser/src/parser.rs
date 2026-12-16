@@ -173,8 +173,9 @@ pub struct Parser<'input, T: Input> {
     tags: BTreeMap<String, String>,
     /// Whether we have emitted [`Event::StreamEnd`].
     ///
-    /// Emitted means that it has been returned from [`Self::next`]. If it is stored in
-    /// [`Self::token`], this is set to `false`.
+    /// Emitted means that it has been returned from [`Self::next`] or sent to a receiver by
+    /// [`Self::load`]. If it is buffered in [`Self::current`] or stored in [`Self::token`], this
+    /// is set to `false`.
     stream_end_emitted: bool,
     /// The settings this parser was created with.
     options: ParseOptions,
@@ -506,7 +507,12 @@ impl<'input, T: Input> Parser<'input, T> {
         recv: &mut R,
         multi: bool,
     ) -> Result<(), ScanError> {
-        if !self.scanner.stream_started() {
+        if self.stream_end_emitted {
+            return Ok(());
+        }
+
+        if self.state == State::StreamStart || matches!(self.current, Some((Event::StreamStart, _)))
+        {
             let (ev, span) = self.next_event_impl()?;
             if ev != Event::StreamStart {
                 return Err(ScanError::new_str(
@@ -517,14 +523,10 @@ impl<'input, T: Input> Parser<'input, T> {
             recv.on_event(ev, span);
         }
 
-        if self.scanner.stream_ended() {
-            // XXX has parsed?
-            recv.on_event(Event::StreamEnd, Span::empty(self.scanner.mark()));
-            return Ok(());
-        }
         loop {
             let (ev, span) = self.next_event_impl()?;
             if ev == Event::StreamEnd {
+                self.stream_end_emitted = true;
                 recv.on_event(ev, span);
                 return Ok(());
             }
