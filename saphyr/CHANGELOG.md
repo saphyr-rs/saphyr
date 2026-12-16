@@ -11,6 +11,9 @@
   [YAML 1.2.2 §8.2.2 "Block Mappings"](https://yaml.org/spec/1.2.2/#822-block-mappings).
   ([+169](https://github.com/saphyr-rs/saphyr/pull/169))
 
+- Tagged keys are written in explicit form when the tag, the space after it and the
+  key together are longer than 1024 characters.
+
 **Fixes**:
 
 - `parse_representation()` now preserves nodes and non-core tags.

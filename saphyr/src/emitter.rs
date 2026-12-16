@@ -553,12 +553,40 @@ const MAX_IMPLICIT_KEY_LEN: usize = 1024;
 
 /// Whether `key` is too long to be written as an implicit key.
 ///
-/// Only scalar keys can reach the limit: the other scalar types are written as a few bytes of
-/// text. Mapping and sequence keys are always written in explicit form, and the caller handles
+/// Untagged, only string keys can reach the limit: the other scalar types are written as a few
+/// bytes of text. A tag counts towards the limit, so a tagged key of any scalar type can reach
+/// it. Mapping and sequence keys are always written in explicit form, and the caller handles
 /// them separately.
 fn is_long_key(key: &Yaml) -> bool {
     match key {
         Yaml::Value(Scalar::String(s)) => written_len(s) > MAX_IMPLICIT_KEY_LEN,
+        // The tag and the space after it are part of the key.
+        Yaml::Tagged(tag, node) => {
+            let node_width = match node.as_ref() {
+                Yaml::Value(Scalar::String(s)) => written_len(s),
+                Yaml::Value(Scalar::Integer(v)) => format!("{v}").len(),
+                // Written as `.nan`, `.inf` or `-.inf`, or as the number with `.0` appended if
+                // it has no fraction.
+                Yaml::Value(Scalar::FloatingPoint(v)) => {
+                    if v.is_nan() {
+                        4
+                    } else if v.is_infinite() {
+                        if v.is_sign_negative() { 5 } else { 4 }
+                    } else if v.fract() == 0.0 {
+                        format!("{v}").len() + 2
+                    } else {
+                        format!("{v}").len()
+                    }
+                }
+                Yaml::Value(Scalar::Boolean(true)) => 4,
+                Yaml::Value(Scalar::Boolean(false)) => 5,
+                // `~`.
+                Yaml::Value(Scalar::Null) | Yaml::BadValue => 1,
+                // Tagged collection keys are not handled here.
+                _ => 0,
+            };
+            tag_len(tag) + 1 + node_width > MAX_IMPLICIT_KEY_LEN
+        }
         Yaml::Representation(s, style, tag) => {
             let tag_width = tag.as_ref().map_or(0, |tag| tag_len(tag) + 1);
             let scalar_width = match *style {
