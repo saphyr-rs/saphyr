@@ -640,18 +640,6 @@ impl<'input, T: Input> Scanner<'input, T> {
         }
     }
 
-    /// Return whether the [`TokenType::StreamStart`] event has been emitted.
-    #[inline]
-    pub fn stream_started(&self) -> bool {
-        self.stream_start_produced
-    }
-
-    /// Return whether the [`TokenType::StreamEnd`] event has been emitted.
-    #[inline]
-    pub fn stream_ended(&self) -> bool {
-        self.stream_end_produced
-    }
-
     /// Get the current position in the input stream.
     #[inline]
     pub fn mark(&self) -> Marker {
