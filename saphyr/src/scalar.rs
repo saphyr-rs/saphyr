@@ -142,13 +142,17 @@ impl<'input> Scalar<'input> {
         } else if let Some(tag) = tag.map(Cow::as_ref) {
             if tag.is_yaml_core_schema() {
                 match tag.suffix.as_ref() {
-                    "bool" => v.parse::<bool>().ok().map(Self::Boolean),
-                    "int" => v.parse::<i64>().ok().map(Self::Integer),
+                    "bool" => match v.as_ref() {
+                        "true" | "True" | "TRUE" => Some(Self::Boolean(true)),
+                        "false" | "False" | "FALSE" => Some(Self::Boolean(false)),
+                        _ => None,
+                    },
+                    "int" => parse_core_schema_int(&v).map(Self::Integer),
                     "float" => parse_core_schema_fp(&v)
                         .map(OrderedFloat)
                         .map(Self::FloatingPoint),
                     "null" => match v.as_ref() {
-                        "~" | "null" => Some(Self::Null),
+                        "" | "~" | "null" | "Null" | "NULL" => Some(Self::Null),
                         _ => None,
                     },
                     "str" => Some(Self::String(v)),
@@ -323,4 +327,23 @@ pub fn parse_core_schema_fp(v: &str) -> Option<f64> {
         _ if v.as_bytes().iter().any(u8::is_ascii_digit) => v.parse::<f64>().ok(),
         _ => None,
     }
+}
+
+/// Parse the given string as an integer according to the YAML 1.2.2 Core Schema
+/// (`[-+]?[0-9]+ | 0o[0-7]+ | 0x[0-9a-fA-F]+`, section 10.3.2).
+fn parse_core_schema_int(s: &str) -> Option<i64> {
+    if let Some(hex) = s.strip_prefix("0x") {
+        // `from_str_radix` accepts a leading sign, which the core schema does not allow after `0x`.
+        if !hex.starts_with(['+', '-']) {
+            return i64::from_str_radix(hex, 16).ok();
+        }
+        return None;
+    }
+    if let Some(oct) = s.strip_prefix("0o") {
+        if !oct.starts_with(['+', '-']) {
+            return i64::from_str_radix(oct, 8).ok();
+        }
+        return None;
+    }
+    s.parse::<i64>().ok()
 }
