@@ -11,6 +11,8 @@
   [YAML 1.2.2 §8.2.2 "Block Mappings"](https://yaml.org/spec/1.2.2/#822-block-mappings).
   ([+169](https://github.com/saphyr-rs/saphyr/pull/169))
 
+- `hashbrown` was updated to `v0.17.2`.
+
 **Fixes**:
 
 - `parse_representation()` now preserves nodes and non-core tags.
