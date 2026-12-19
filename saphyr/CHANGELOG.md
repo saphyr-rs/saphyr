@@ -39,6 +39,9 @@
   back as a different document.
   ([+176](https://github.com/saphyr-rs/saphyr/pull/176))
 
+- All YAML 1.2.2 Core Schema forms for `!!int`, `!!bool`, and `!!null` are now accepted.
+  ([+179](https://github.com/saphyr-rs/saphyr/pull/179))
+
 
 ## v0.4.1
 
