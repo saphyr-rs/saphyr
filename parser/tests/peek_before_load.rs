@@ -4,7 +4,7 @@ struct SpannedSink<'input> {
     events: Vec<(Event<'input>, Span)>,
 }
 
-impl<'input> SpannedSink<'input> {
+impl SpannedSink<'_> {
     fn new() -> Self {
         Self { events: Vec::new() }
     }
