@@ -714,12 +714,19 @@ fn f64_len(value: f64) -> usize {
             4 // .inf
         }
     } else if value.fract() == 0.0 {
-        i64_len(value.floor() as i64) + 2 // trailing ".0"
+        // TODO: rework this to eliminate any chance of truncation.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let abs_value = value.abs() as u64;
+        if value >= 0.0 {
+            abs_value.ilog10() as usize + 1 + 2 // trailing ".0"
+        } else {
+            abs_value.ilog10() as usize + 1 + 3 // trailing ".0" and "-" sign
+        }
     } else {
+        // TODO: calculate the float's length without allocating a string.
         format!("{value}").len()
     }
 }
-
 
 /// Length of `string` once written as a scalar.
 ///
