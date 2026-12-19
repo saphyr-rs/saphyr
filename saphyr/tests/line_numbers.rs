@@ -74,3 +74,19 @@ fn example_for_line_numers() {
     assert_eq!(second.span.start.col(), 0);
     assert_eq!(second.span.end.col(), 0);
 }
+
+#[test]
+fn marked_yaml_from_str_matches_str_parser_after_utf8_directive() {
+    let s = "%あいう\n---\nx\n";
+    let from_str = MarkedYamlOwned::load_from_str(s).unwrap();
+    let from_parser =
+        MarkedYamlOwned::load_from_parser(&mut saphyr_parser::Parser::new_from_str(s)).unwrap();
+
+    assert_eq!(from_str, from_parser);
+    assert_eq!(from_str[0].span.start.index(), 9);
+    assert_eq!(from_str[0].span.start.line(), 3);
+    assert_eq!(from_str[0].span.start.col(), 0);
+    assert_eq!(from_str[0].span.end.index(), 10);
+    assert_eq!(from_str[0].span.end.line(), 3);
+    assert_eq!(from_str[0].span.end.col(), 1);
+}

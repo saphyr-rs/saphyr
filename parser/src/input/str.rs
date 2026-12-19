@@ -422,7 +422,9 @@ fn split_first_char(s: &str) -> Option<(char, &str)> {
 
 #[cfg(test)]
 mod test {
-    use crate::input::Input;
+    use alloc::string::String;
+
+    use crate::input::{Input, buffered::BufferedInput};
 
     use super::StrInput;
 
@@ -456,5 +458,56 @@ mod test {
         let input = StrInput::new("... ");
         assert!(input.next_is_document_end());
         assert!(input.next_is_document_indicator());
+    }
+
+    #[test]
+    pub fn fetch_while_is_yaml_non_space_counts_chars() {
+        let cases = [
+            ("", "", 0),
+            ("abc def", "abc", 3),
+            ("éé rest", "éé", 2),
+            ("あいう\n", "あいう", 3),
+            ("😀a\t", "😀a", 2),
+            ("aéあ😀", "aéあ😀", 4),
+            ("x\ry", "x", 1),
+            ("x\0y", "x", 1),
+            ("\u{FEFF}x", "", 0),
+            (" spaced", "", 0),
+        ];
+
+        for (src, expected_out, expected_chars) in cases {
+            let mut str_input = StrInput::new(src);
+            let mut str_out = String::new();
+            let str_count = str_input.fetch_while_is_yaml_non_space(&mut str_out);
+
+            let mut buf_input = BufferedInput::new(src.chars());
+            let mut buf_out = String::new();
+            let buf_count = buf_input.fetch_while_is_yaml_non_space(&mut buf_out);
+
+            assert_eq!(str_out, expected_out, "input: {src:?}");
+            assert_eq!(str_count, expected_chars, "input: {src:?}");
+            assert_eq!(str_out, buf_out, "input: {src:?}");
+            assert_eq!(str_count, buf_count, "input: {src:?}");
+            assert_eq!(str_input.look_ch(), buf_input.look_ch(), "input: {src:?}");
+        }
+    }
+
+    #[test]
+    pub fn fetch_while_is_alpha_matches_buffered_before_utf8() {
+        let src = "abc-1_2あ";
+        let mut str_input = StrInput::new(src);
+        let mut str_out = String::new();
+        let str_count = str_input.fetch_while_is_alpha(&mut str_out);
+
+        let mut buf_input = BufferedInput::new(src.chars());
+        let mut buf_out = String::new();
+        let buf_count = buf_input.fetch_while_is_alpha(&mut buf_out);
+
+        assert_eq!(str_out, "abc-1_2");
+        assert_eq!(str_count, 7);
+        assert_eq!(str_out, buf_out);
+        assert_eq!(str_count, buf_count);
+        assert_eq!(str_input.look_ch(), 'あ');
+        assert_eq!(buf_input.look_ch(), 'あ');
     }
 }

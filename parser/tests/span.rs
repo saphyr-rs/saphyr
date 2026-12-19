@@ -247,3 +247,48 @@ fn test_marker_position() {
         (3, 1, 3)
     );
 }
+
+#[test]
+fn test_reserved_directive_utf8_span_matches_iter() {
+    let cases = [
+        "%あいう\n---\nx\n",
+        "%FOO あいう bar\n---\nx\n",
+        "%é\t😀\n---\nx\n",
+    ];
+    for input in cases {
+        let str_events: Vec<_> = Parser::new_from_str(input)
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let iter_events: Vec<_> = Parser::new_from_iter(input.chars())
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(str_events, iter_events, "input: {input:?}");
+
+        let (_, span) = str_events
+            .iter()
+            .find(|(event, _)| matches!(event, Event::Scalar(s, ..) if s == "x"))
+            .unwrap();
+        let expected_index = input.chars().count() - 2; // before "x\n"
+        assert_eq!(
+            (span.start.index(), span.start.line(), span.start.col()),
+            (expected_index, 3, 0),
+            "input: {input:?}"
+        );
+    }
+
+    // Error on the same line after a non-ASCII reserved directive must report char column.
+    let input = "%あいう \u{FEFF}x\n---\n";
+    let str_err = Parser::new_from_str(input).find_map(Result::err).unwrap();
+    let iter_err = Parser::new_from_iter(input.chars())
+        .find_map(Result::err)
+        .unwrap();
+    assert_eq!(str_err, iter_err);
+    assert_eq!(
+        (
+            str_err.marker().index(),
+            str_err.marker().line(),
+            str_err.marker().col()
+        ),
+        (5, 1, 5)
+    );
+}
