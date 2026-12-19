@@ -30,6 +30,10 @@
   `!aé`, and escaped three- and four-byte characters such as `%E2%82%AC` (`€`) were rejected.
   ([+177](https://github.com/saphyr-rs/saphyr/pull/177))
 
+- `Parser::peek()` documents that it can be followed by `Parser::load`, but calling
+  `peek()` on a fresh parser followed by `load()` would fail on valid YAML.
+  ([+178](https://github.com/saphyr-rs/saphyr/pull/178))
+
 
 ## v0.4.1
 
