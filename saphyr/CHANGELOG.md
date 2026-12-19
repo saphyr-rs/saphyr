@@ -34,6 +34,11 @@
   `tag:yaml.org,2002:!str`.
   ([+175](https://github.com/saphyr-rs/saphyr/pull/175))
 
+- Tagged mappings and sequences used as mapping keys are written in explicit form (`? key`),
+  like untagged ones. They were written as implicit keys, which either failed to parse or read
+  back as a different document.
+  ([+176](https://github.com/saphyr-rs/saphyr/pull/176))
+
 
 ## v0.4.1
 

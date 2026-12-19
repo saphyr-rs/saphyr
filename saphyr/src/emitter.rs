@@ -455,8 +455,7 @@ impl<'a> YamlEmitter<'a> {
         } else {
             self.level += 1;
             for (cnt, (k, v)) in h.iter().enumerate() {
-                let complex_key =
-                    matches!(k, Yaml::Mapping(_) | Yaml::Sequence(_)) || is_long_key(k);
+                let complex_key = is_collection(k) || is_long_key(k);
                 if cnt > 0 {
                     self.write_line_break()?;
                     self.write_indent()?;
@@ -541,6 +540,18 @@ fn has_document_marker_line(s: &str) -> bool {
         || ["\n---", "\n..."].into_iter().any(|marker| {
             s.contains(marker) && s.match_indices(marker).any(|(i, _)| is_marker(i + 1))
         })
+}
+
+/// Whether `node` is a mapping or a sequence, tagged or not.
+///
+/// Such keys are written in explicit form (`? key`): the emitter writes them in block style, which
+/// cannot be used for an implicit key.
+fn is_collection(node: &Yaml) -> bool {
+    match node {
+        Yaml::Mapping(_) | Yaml::Sequence(_) => true,
+        Yaml::Tagged(_, node) => is_collection(node),
+        _ => false,
+    }
 }
 
 /// Keys longer than this cannot be written as implicit keys.
