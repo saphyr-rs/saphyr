@@ -59,10 +59,10 @@ enum Chomping {
 pub type EmitResult = Result<(), EmitError>;
 
 // from serialize::json
-fn escape_str(wr: &mut dyn fmt::Write, v: &str) -> Result<(), fmt::Error> {
-    wr.write_str("\"")?;
+fn escape_str(writer: &mut dyn fmt::Write, string: &str) -> Result<(), fmt::Error> {
+    writer.write_str("\"")?;
 
-    let bytes = v.as_bytes();
+    let bytes = string.as_bytes();
     let mut start = 0;
 
     while start < bytes.len() {
@@ -70,14 +70,14 @@ fn escape_str(wr: &mut dyn fmt::Write, v: &str) -> Result<(), fmt::Error> {
             .iter()
             .position(|&b| matches!(b, b'"' | b'\\' | b'\x00'..=b'\x1f' | b'\x7f'))
         else {
-            wr.write_str(&v[start..])?;
+            writer.write_str(&string[start..])?;
             break;
         };
 
         let i = start + i;
 
         if start < i {
-            wr.write_str(&v[start..i])?;
+            writer.write_str(&string[start..i])?;
         }
 
         let escaped = match bytes[i] {
@@ -119,46 +119,47 @@ fn escape_str(wr: &mut dyn fmt::Write, v: &str) -> Result<(), fmt::Error> {
             _ => unreachable!(),
         };
 
-        wr.write_str(escaped)?;
+        writer.write_str(escaped)?;
         start = i + 1;
     }
 
-    wr.write_str("\"")?;
+    writer.write_str("\"")?;
     Ok(())
 }
 
 /// Write `v` as a single-line YAML single-quoted scalar, doubling embedded single quotes.
-fn escape_single_quoted(wr: &mut dyn fmt::Write, v: &str) -> Result<(), fmt::Error> {
-    wr.write_str("'")?;
+fn escape_single_quoted(writer: &mut dyn fmt::Write, string: &str) -> Result<(), fmt::Error> {
+    writer.write_str("'")?;
     let mut start = 0;
-    for (i, _) in v.match_indices('\'') {
+    for (i, _) in string.match_indices('\'') {
         if start < i {
-            wr.write_str(&v[start..i])?;
+            writer.write_str(&string[start..i])?;
         }
-        wr.write_str("''")?;
+        writer.write_str("''")?;
         start = i + 1;
     }
-    if start < v.len() {
-        wr.write_str(&v[start..])?;
+    if start < string.len() {
+        writer.write_str(&string[start..])?;
     }
-    wr.write_str("'")?;
+    writer.write_str("'")?;
     Ok(())
 }
 
-/// Whether `v` can be written verbatim on a single line inside YAML single quotes.
+/// Whether `string` can be written verbatim on a single line inside YAML single quotes.
 ///
 /// Line breaks (`\n`, `\r`, U+0085, U+2028, U+2029) may be folded by YAML parsers, and
 /// non-printable characters cannot be escaped in single-quoted scalars.
-fn can_emit_single_quoted(v: &str) -> bool {
-    char_traits::is_valid_single_quoted_scalar(v)
+fn can_emit_single_quoted(string: &str) -> bool {
+    char_traits::is_valid_single_quoted_scalar(string)
 }
 
 /// Whether `s` can be written faithfully by [`YamlEmitter::emit_literal_block`].
 ///
 /// Strings made solely of newlines (or empty) have no content line, and non-printable characters,
 /// BOMs, or non-LF line breaks cannot portably round-trip through a literal block scalar.
-fn can_emit_literal_block(s: &str) -> bool {
-    !s.trim_start_matches('\n').is_empty() && char_traits::is_valid_literal_block_scalar(s)
+fn can_emit_literal_block(string: &str) -> bool {
+    !string.trim_start_matches('\n').is_empty()
+        && char_traits::is_valid_literal_block_scalar(string)
 }
 
 impl<'a> YamlEmitter<'a> {
@@ -387,9 +388,9 @@ impl<'a> YamlEmitter<'a> {
         }
     }
 
-    fn emit_literal_block(&mut self, v: &str) -> EmitResult {
-        let needs_indent_indicator = v.trim_start_matches('\n').starts_with([' ', '\t']);
-        let trailing_line_breaks = v.len() - v.trim_end_matches('\n').len();
+    fn emit_literal_block(&mut self, string: &str) -> EmitResult {
+        let needs_indent_indicator = string.trim_start_matches('\n').starts_with([' ', '\t']);
+        let trailing_line_breaks = string.len() - string.trim_end_matches('\n').len();
         // Clip chomping keeps one final line break, keep chomping keeps all of them.
         let keep = trailing_line_breaks > 1;
         let header = if keep {
@@ -408,14 +409,14 @@ impl<'a> YamlEmitter<'a> {
 
         let previous_level = self.level;
         self.level += 1;
-        if self.level == 0 && (needs_indent_indicator || has_document_marker_line(v)) {
+        if self.level == 0 && (needs_indent_indicator || has_document_marker_line(string)) {
             // At root, write_indent() emits none; |2 needs two spaces to preserve
             // leading scalar whitespace, and a line starting with `---` or `...` would end
             // the document.
             self.level = 1;
         }
         // lines() will omit the last line if it is empty.
-        for line in v.lines() {
+        for line in string.lines() {
             writeln!(self.writer)?;
             self.write_indent()?;
             // It's literal text, so don't escape special chars.
@@ -431,12 +432,12 @@ impl<'a> YamlEmitter<'a> {
         Ok(())
     }
 
-    fn emit_sequence(&mut self, v: &[Yaml], quoted_value: bool) -> EmitResult {
-        if v.is_empty() {
+    fn emit_sequence(&mut self, value: &[Yaml], quoted_value: bool) -> EmitResult {
+        if value.is_empty() {
             write!(self.writer, "[]")?;
         } else {
             self.level += 1;
-            for (cnt, x) in v.iter().enumerate() {
+            for (cnt, x) in value.iter().enumerate() {
                 if cnt > 0 {
                     self.write_line_break()?;
                     self.write_indent()?;
@@ -449,12 +450,12 @@ impl<'a> YamlEmitter<'a> {
         Ok(())
     }
 
-    fn emit_mapping(&mut self, h: &Mapping, quoted_value: bool) -> EmitResult {
-        if h.is_empty() {
+    fn emit_mapping(&mut self, mapping: &Mapping, quoted_value: bool) -> EmitResult {
+        if mapping.is_empty() {
             self.writer.write_str("{}")?;
         } else {
             self.level += 1;
-            for (cnt, (k, v)) in h.iter().enumerate() {
+            for (cnt, (k, v)) in mapping.iter().enumerate() {
                 let complex_key = is_collection(k) || is_long_key(k);
                 if cnt > 0 {
                     self.write_line_break()?;
@@ -522,23 +523,23 @@ impl<'a> YamlEmitter<'a> {
     ///
     /// [`multiline`]: Self::multiline.
     #[must_use]
-    fn should_emit_string_as_block(&self, s: &str) -> bool {
-        self.multiline && s.contains('\n') && can_emit_literal_block(s)
+    fn should_emit_string_as_block(&self, string: &str) -> bool {
+        self.multiline && string.contains('\n') && can_emit_literal_block(string)
     }
 }
 
 /// Check whether a line of the string would be a document marker (`---` or `...` followed by a
 /// space, a tab or the end of the line) if it were written without indentation.
-fn has_document_marker_line(s: &str) -> bool {
+fn has_document_marker_line(string: &str) -> bool {
     let is_marker = |start: usize| {
-        let line = &s.as_bytes()[start..];
+        let line = &string.as_bytes()[start..];
         (line.starts_with(b"---") || line.starts_with(b"..."))
             && matches!(line.get(3), None | Some(b' ' | b'\t' | b'\n'))
     };
     // Most strings contain neither "\n---" nor "\n...", which `contains` finds out quickly.
     is_marker(0)
         || ["\n---", "\n..."].into_iter().any(|marker| {
-            s.contains(marker) && s.match_indices(marker).any(|(i, _)| is_marker(i + 1))
+            string.contains(marker) && string.match_indices(marker).any(|(i, _)| is_marker(i + 1))
         })
 }
 
@@ -641,9 +642,9 @@ impl fmt::Display for WrittenTag<'_> {
 /// A verbatim tag may hold any URI character ([YAML 1.2.2 §6.9.1 "Node
 /// Tags"](https://yaml.org/spec/1.2.2/#691-node-tags)). The suffix of a tag shorthand may not hold
 /// `!` or the flow indicators `,[]{}` either. `%` is always escaped: the parser decodes escapes.
-fn write_uri_escaped(f: &mut fmt::Formatter<'_>, s: &str, shorthand: bool) -> fmt::Result {
-    for c in s.chars() {
-        let allowed = match c {
+fn write_uri_escaped(f: &mut fmt::Formatter<'_>, string: &str, shorthand: bool) -> fmt::Result {
+    for char in string.chars() {
+        let allowed = match char {
             '0'..='9'
             | 'a'..='z'
             | 'A'..='Z'
@@ -669,10 +670,10 @@ fn write_uri_escaped(f: &mut fmt::Formatter<'_>, s: &str, shorthand: bool) -> fm
             _ => false,
         };
         if allowed {
-            fmt::Write::write_char(f, c)?;
+            fmt::Write::write_char(f, char)?;
         } else {
             let mut buf = [0u8; 4];
-            for byte in c.encode_utf8(&mut buf).bytes() {
+            for byte in char.encode_utf8(&mut buf).bytes() {
                 write!(f, "%{byte:02X}")?;
             }
         }
@@ -680,24 +681,25 @@ fn write_uri_escaped(f: &mut fmt::Formatter<'_>, s: &str, shorthand: bool) -> fm
     Ok(())
 }
 
-/// Length of `s` once written as a scalar.
+/// Length of `string` once written as a scalar.
 ///
-/// A string that can stay plain is written verbatim. Otherwise it is written double-quoted and
-/// escaped, which is never shorter, so the escaped length is the one that decides.
-fn written_len(s: &str) -> usize {
-    if s.len() > MAX_IMPLICIT_KEY_LEN || !need_quotes(s) {
-        return s.len();
+/// A string that can stay plain is written verbatim. Otherwise it is written
+/// double-quoted and escaped, which is never shorter, so the escaped length is the one
+/// that decides.
+fn written_len(string: &str) -> usize {
+    if string.len() > MAX_IMPLICIT_KEY_LEN || !need_quotes(string) {
+        return string.len();
     }
-    escaped_str_len(s)
+    escaped_str_len(string)
 }
 
-/// Length of `s` once written by [`escape_str`], short-circuiting if `s` already exceeds
-/// [`MAX_IMPLICIT_KEY_LEN`].
-fn escaped_str_len(s: &str) -> usize {
-    if s.len() > MAX_IMPLICIT_KEY_LEN {
-        return s.len();
+/// Length of `string` once written by [`escape_str`], short-circuiting if `string`
+/// already exceeds [`MAX_IMPLICIT_KEY_LEN`].
+fn escaped_str_len(string: &str) -> usize {
+    if string.len() > MAX_IMPLICIT_KEY_LEN {
+        return string.len();
     }
-    2 + s.bytes().map(escaped_len).sum::<usize>()
+    2 + string.bytes().map(escaped_len).sum::<usize>()
 }
 
 /// Length of one byte of a double-quoted scalar once escaped, mirroring [`escape_str`].
@@ -790,8 +792,8 @@ mod test {
         }
 
         impl fmt::Write for RecordingWriter {
-            fn write_str(&mut self, value: &str) -> fmt::Result {
-                self.writes.push(value.into());
+            fn write_str(&mut self, string: &str) -> fmt::Result {
+                self.writes.push(string.into());
                 Ok(())
             }
         }
