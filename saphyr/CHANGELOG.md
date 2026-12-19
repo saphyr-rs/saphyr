@@ -48,6 +48,10 @@
 - All YAML 1.2.2 Core Schema forms for `!!int`, `!!bool`, and `!!null` are now accepted.
   ([+179](https://github.com/saphyr-rs/saphyr/pull/179))
 
+- Long tagged keys are now written in explicit form when their length exceeds the
+  1024 character limit as specified by the YAML spec.
+  ([+174](https://github.com/saphyr-rs/saphyr/pull/174))
+
 
 ## v0.4.1
 
