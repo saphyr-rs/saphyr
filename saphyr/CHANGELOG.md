@@ -13,6 +13,12 @@
 
 **Fixes**:
 
+- The emitter writes tags in a form the parser reads back. The non-specific tag `!` was
+  written as `!!`, which does not parse; verbatim tags and tags whose handle was declared with
+  `%TAG` were written without `!<...>`, `%`-escaped characters were written unescaped, and
+  core schema tags of nodes loaded without early parsing were written as
+  `tag:yaml.org,2002:!str`.
+
 - `parse_representation()` now preserves nodes and non-core tags.
   ([+170](https://github.com/saphyr-rs/saphyr/pull/170))
 
