@@ -565,12 +565,23 @@ const MAX_IMPLICIT_KEY_LEN: usize = 1024;
 
 /// Whether `key` is too long to be written as an implicit key.
 ///
-/// Only scalar keys can reach the limit: the other scalar types are written as a few bytes of
-/// text. Mapping and sequence keys are always written in explicit form, and the caller handles
-/// them separately.
+/// This function takes tag length into account when calculating the key length.
+/// Mapping and sequence keys are handled separately by the caller.
 fn is_long_key(key: &Yaml) -> bool {
     match key {
         Yaml::Value(Scalar::String(s)) => written_len(s) > MAX_IMPLICIT_KEY_LEN,
+        Yaml::Tagged(tag, node) => {
+            let node_width = match node.as_ref() {
+                Yaml::Value(Scalar::String(string)) => written_len(string),
+                Yaml::Value(Scalar::Integer(value)) => i64_len(*value),
+                Yaml::Value(Scalar::FloatingPoint(value)) => f64_len(value.into_inner()),
+                Yaml::Value(Scalar::Boolean(true)) => 4,
+                Yaml::Value(Scalar::Boolean(false)) => 5,
+                Yaml::Value(Scalar::Null) | Yaml::BadValue => 1, // ~
+                _ => 0, // Tagged collection keys are not handled here.
+            };
+            tag_len(tag) + 1 + node_width > MAX_IMPLICIT_KEY_LEN
+        }
         Yaml::Representation(s, style, tag) => {
             let tag_width = tag.as_ref().map_or(0, |tag| tag_len(tag) + 1);
             let scalar_width = match *style {
@@ -680,6 +691,35 @@ fn write_uri_escaped(f: &mut fmt::Formatter<'_>, string: &str, shorthand: bool) 
     }
     Ok(())
 }
+
+/// Length of an i64 `value` when written to a string.
+#[inline]
+fn i64_len(value: i64) -> usize {
+    if value >= 0 {
+        value.ilog10() as usize + 1
+    } else {
+        value.ilog10() as usize + 2 // "-" sign
+    }
+}
+
+/// Length of an f64 `value` when written to a string.
+#[inline]
+fn f64_len(value: f64) -> usize {
+    if value.is_nan() {
+        4 // .nan
+    } else if value.is_infinite() {
+        if value.is_sign_negative() {
+            5 // -.inf
+        } else {
+            4 // .inf
+        }
+    } else if value.fract() == 0.0 {
+        i64_len(value.floor() as i64) + 2 // trailing ".0"
+    } else {
+        format!("{value}").len()
+    }
+}
+
 
 /// Length of `string` once written as a scalar.
 ///
