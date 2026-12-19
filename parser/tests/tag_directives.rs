@@ -27,3 +27,36 @@ fn duplicate_tag_directive() {
     let error = scalar_tags(yaml).unwrap_err();
     assert!(error.info().contains("at most once per handle"), "{error}");
 }
+
+#[test]
+fn tag_uri_escapes_decode_utf8() {
+    // Each `%XX` escape in a tag is one byte of the UTF-8 encoding of a character.
+    assert_eq!(scalar_tags("!a%41 b").unwrap(), ["!aA"]);
+    assert_eq!(scalar_tags("!a%C3%A9 b").unwrap(), ["!aé"]);
+    assert_eq!(
+        scalar_tags("!<tag:x,2000:%E2%82%AC> b").unwrap(),
+        ["tag:x,2000:€"]
+    );
+    assert_eq!(scalar_tags("!a%F0%9F%98%80 b").unwrap(), ["!a😀"]);
+    assert_eq!(
+        scalar_tags("%TAG !e! tag:x,2000:\n--- !e!%C3%A9%C3%A9 b").unwrap(),
+        ["tag:x,2000:éé"]
+    );
+}
+
+#[test]
+fn tag_uri_escapes_reject_invalid_utf8() {
+    for yaml in [
+        "!a%C3%41 b",       // invalid continuation byte
+        "!a%80 b",          // lone continuation byte
+        "!a%C0%AF b",       // overlong encoding of '/'
+        "!a%ED%A0%80 b",    // surrogate
+        "!a%F4%90%80%80 b", // above U+10FFFF
+    ] {
+        let error = scalar_tags(yaml).unwrap_err();
+        assert!(error.info().contains("UTF-8"), "{yaml:?}: {error}");
+    }
+    // A sequence cut short by a character that is not an escape.
+    let error = scalar_tags("!a%C3 b").unwrap_err();
+    assert!(error.info().contains("invalid escape"), "{error}");
+}

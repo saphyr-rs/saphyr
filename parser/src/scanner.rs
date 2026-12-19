@@ -1399,9 +1399,13 @@ impl<'input, T: Input> Scanner<'input, T> {
         Ok(string)
     }
 
+    /// Scan the `%XX` escapes of one UTF-8 encoded character in a tag URI.
+    ///
+    /// Each escape is one byte of the UTF-8 encoding: `%C3%A9` is `é`.
     fn scan_uri_escapes(&mut self, mark: &Marker) -> Result<char, ScanError> {
         let mut width = 0usize;
-        let mut code = 0u32;
+        let mut bytes = [0u8; 4];
+        let mut len = 0usize;
         loop {
             self.input.lookahead(3);
 
@@ -1429,16 +1433,18 @@ impl<'input, T: Input> Scanner<'input, T> {
                         ));
                     }
                 };
-                code = byte;
-            } else {
-                if byte & 0xc0 != 0x80 {
-                    return Err(ScanError::new_str(
-                        *mark,
-                        "while parsing a tag, found an incorrect trailing UTF-8 byte",
-                    ));
-                }
-                code = (code << 8) + byte;
+            } else if byte & 0xc0 != 0x80 {
+                return Err(ScanError::new_str(
+                    *mark,
+                    "while parsing a tag, found an incorrect trailing UTF-8 byte",
+                ));
             }
+            // `as_hex` returns a value below 16 for each digit, so `byte` fits in a `u8`.
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                bytes[len] = byte as u8;
+            }
+            len += 1;
 
             self.skip_n_non_blank(3);
 
@@ -1448,7 +1454,11 @@ impl<'input, T: Input> Scanner<'input, T> {
             }
         }
 
-        match char::from_u32(code) {
+        // Decoding rejects overlong encodings, surrogates and values above U+10FFFF.
+        match core::str::from_utf8(&bytes[..len])
+            .ok()
+            .and_then(|s| s.chars().next())
+        {
             Some(ch) => Ok(ch),
             None => Err(ScanError::new_str(
                 *mark,

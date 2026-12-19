@@ -26,6 +26,10 @@
   across document boundaries when parsing.
   ([+173](https://github.com/saphyr-rs/saphyr/pull/173))
 
+- `%XX` escapes in tags are decoded as UTF-8 bytes. `!a%C3%A9` was read as `!a쎩` instead of
+  `!aé`, and escaped three- and four-byte characters such as `%E2%82%AC` (`€`) were rejected.
+  ([+177](https://github.com/saphyr-rs/saphyr/pull/177))
+
 
 ## v0.4.1
 
