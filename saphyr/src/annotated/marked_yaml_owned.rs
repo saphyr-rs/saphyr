@@ -136,19 +136,13 @@ impl core::hash::Hash for MarkedYamlOwned {
 
 impl SafelyIndex for MarkedYamlOwned {
     fn get(&self, key: impl Into<Accessor>) -> Option<&Self> {
-        match key.into() {
-            Accessor::Field(f) => self.data.as_mapping_get(f.as_str()),
-            Accessor::Index(i) => self.data.as_sequence_get(i),
-        }
+        self.data.get(key)
     }
 }
 
 impl SafelyIndexMut for MarkedYamlOwned {
     fn get_mut(&mut self, key: impl Into<Accessor>) -> Option<&mut Self> {
-        match key.into() {
-            Accessor::Field(f) => self.data.as_mapping_get_mut(f.as_str()),
-            Accessor::Index(i) => self.data.as_sequence_get_mut(i),
-        }
+        self.data.get_mut(key)
     }
 }
 
