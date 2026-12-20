@@ -174,11 +174,19 @@ impl LoadableYamlNode<'_> for YamlOwned {
     }
 
     fn is_sequence(&self) -> bool {
-        self.is_sequence() || self.get_tagged_node().is_some_and(YamlOwned::is_sequence)
+        match self {
+            Self::Sequence(_) => true,
+            Self::Tagged(_, node) => LoadableYamlNode::is_sequence(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_mapping(&self) -> bool {
-        self.is_mapping() || self.get_tagged_node().is_some_and(YamlOwned::is_mapping)
+        match self {
+            Self::Mapping(_) => true,
+            Self::Tagged(_, node) => LoadableYamlNode::is_mapping(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_badvalue(&self) -> bool {
@@ -201,7 +209,7 @@ impl LoadableYamlNode<'_> for YamlOwned {
         match self {
             Self::Mapping(map) => map,
             Self::Tagged(_, node) => node.mapping_mut(),
-            _ => panic!("Called mapping_mut on a non-array"),
+            _ => panic!("Called mapping_mut on a non-hash"),
         }
     }
 

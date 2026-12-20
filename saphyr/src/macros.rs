@@ -246,11 +246,12 @@ impl< $( $generic ),+ > $yaml $(where $($whereclause)+)? {
         Self::Value(Scalar::parse_from_cow(v))
     }
 
-    /// Convert a string to a  scalar node, abiding by the given metadata.
+    /// Convert a string to a scalar node, abiding by the given metadata.
     ///
-    /// The variant returned by this function will always be a [`Self::Value`], unless the tag
-    /// forces a particular type and the representation cannot be parsed as this type, in which
-    /// case it returns a [`Self::BadValue`].
+    /// If `tag` is `Some` and not a YAML Core Schema tag, the returned node is wrapped in
+    /// [`Self::Tagged`] around the value parsed without the tag. Otherwise, the variant returned
+    /// by this function will be a [`Self::Value`], unless the tag forces a particular type and the
+    /// representation cannot be parsed as this type, in which case it returns a [`Self::BadValue`].
     #[must_use]
     pub fn value_from_cow_and_metadata(
         v: Cow<'input, str>,

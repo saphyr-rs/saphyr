@@ -64,11 +64,13 @@ impl<'input> MarkedYaml<'input> {
         }
     }
 
-    /// Convert a string to a  scalar node, abiding by the given metadata.
+    /// Convert a string to a scalar node, abiding by the given metadata.
     ///
-    /// The variant returned by this function will always be a [`YamlData::Value`], unless the tag
-    /// forces a particular type and the representation cannot be parsed as this type, in which
-    /// case it returns a [`YamlData::BadValue`].
+    /// If `tag` is `Some` and not a YAML Core Schema tag, the returned node is wrapped in
+    /// [`YamlData::Tagged`] around the value parsed without the tag. Otherwise, the variant
+    /// returned by this function will be a [`YamlData::Value`], unless the tag forces a particular
+    /// type and the representation cannot be parsed as this type, in which case it returns a
+    /// [`YamlData::BadValue`].
     ///
     /// The returned node is created with a default [`Span`].
     #[must_use]
@@ -77,16 +79,10 @@ impl<'input> MarkedYaml<'input> {
         style: ScalarStyle,
         tag: Option<&Cow<'input, Tag>>,
     ) -> Self {
-        Scalar::parse_from_cow_and_metadata(v, style, tag).map_or_else(
-            || Self {
-                data: YamlData::BadValue,
-                span: Span::default(),
-            },
-            |v| Self {
-                data: YamlData::Value(v),
-                span: Span::default(),
-            },
-        )
+        Self {
+            data: YamlData::value_from_cow_and_metadata(v, style, tag),
+            span: Span::default(),
+        }
     }
 }
 
@@ -156,11 +152,19 @@ impl<'input> LoadableYamlNode<'input> for MarkedYaml<'input> {
     }
 
     fn is_sequence(&self) -> bool {
-        self.data.is_sequence()
+        match &self.data {
+            YamlData::Sequence(_) => true,
+            YamlData::Tagged(_, node) => LoadableYamlNode::is_sequence(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_mapping(&self) -> bool {
-        self.data.is_mapping()
+        match &self.data {
+            YamlData::Mapping(_) => true,
+            YamlData::Tagged(_, node) => LoadableYamlNode::is_mapping(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_badvalue(&self) -> bool {
@@ -175,15 +179,19 @@ impl<'input> LoadableYamlNode<'input> for MarkedYaml<'input> {
     }
 
     fn sequence_mut(&mut self) -> &mut Vec<Self> {
-        self.data
-            .as_vec_mut()
-            .expect("Called sequence_mut on a non-array")
+        match &mut self.data {
+            YamlData::Sequence(vec) => vec,
+            YamlData::Tagged(_, node) => node.sequence_mut(),
+            _ => panic!("Called sequence_mut on a non-array"),
+        }
     }
 
     fn mapping_mut(&mut self) -> &mut LinkedHashMap<Self::HashKey, Self> {
-        self.data
-            .as_mapping_mut()
-            .expect("Called mapping_mut on a non-hash")
+        match &mut self.data {
+            YamlData::Mapping(map) => map,
+            YamlData::Tagged(_, node) => node.mapping_mut(),
+            _ => panic!("Called mapping_mut on a non-hash"),
+        }
     }
 
     fn take(&mut self) -> Self {
