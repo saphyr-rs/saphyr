@@ -711,7 +711,14 @@ impl $(< $( $generic ),+ >)? crate::index::SafelyIndex<$nodetype> for $yaml $(wh
     fn get(&self, key: impl Into<crate::index::Accessor>) -> Option<&$nodetype> {
         match key.into() {
             crate::index::Accessor::Field(f) => self.as_mapping_get(f.as_str()),
-            crate::index::Accessor::Index(i) => self.as_sequence_get(i),
+            crate::index::Accessor::Index(i) => match self {
+                Self::Sequence(sequence) => sequence.get(i),
+                Self::Mapping(mapping) => {
+                    let key = i64::try_from(i).ok()?;
+                    mapping.get(&Self::Value($scalartype::Integer(key)).into())
+                }
+                _ => None,
+            },
         }
     }
 }
@@ -721,7 +728,14 @@ impl $(< $( $generic ),+ >)? crate::index::SafelyIndexMut<$nodetype> for $yaml $
     fn get_mut(&mut self, key: impl Into<crate::index::Accessor>) -> Option<&mut $nodetype> {
         match key.into() {
             crate::index::Accessor::Field(f) => self.as_mapping_get_mut(f.as_str()),
-            crate::index::Accessor::Index(i) => self.as_sequence_get_mut(i),
+            crate::index::Accessor::Index(i) => match self {
+                Self::Sequence(sequence) => sequence.get_mut(i),
+                Self::Mapping(mapping) => {
+                    let key = i64::try_from(i).ok()?;
+                    mapping.get_mut(&Self::Value($scalartype::Integer(key)).into())
+                }
+                _ => None,
+            },
         }
     }
 }

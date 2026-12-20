@@ -1,6 +1,9 @@
 use std::string::ToString;
 
-use saphyr::{LoadableYamlNode, MarkedYaml, SafelyIndex, SafelyIndexMut, Scalar, Yaml, YamlData};
+use saphyr::{
+    LoadableYamlNode, MarkedYaml, MarkedYamlOwned, SafelyIndex, SafelyIndexMut, Scalar,
+    ScalarOwned, Yaml, YamlData, YamlDataOwned, YamlOwned,
+};
 
 fn get_yaml_mapping() -> Yaml<'static> {
     let s = "
@@ -269,4 +272,166 @@ person:
         .map(ToString::to_string);
 
     assert!(role.is_some_and(|r| r == "Assistant"));
+}
+
+#[test]
+fn yaml_safely_index_integer_mapping_keys() {
+    let mut doc = Yaml::load_from_str(
+        r#"
+0: foo
+1: bar
+"2": baz
+nested:
+  0: inner
+"#,
+    )
+    .unwrap()
+    .remove(0);
+
+    assert_eq!(doc[0], Yaml::Value(Scalar::String("foo".into())));
+    assert_eq!(doc.get(0), Some(&Yaml::Value(Scalar::String("foo".into()))));
+    assert_eq!(doc.get(1), Some(&Yaml::Value(Scalar::String("bar".into()))));
+    assert_eq!(doc.get(2), None);
+    assert_eq!(
+        doc.get("2"),
+        Some(&Yaml::Value(Scalar::String("baz".into())))
+    );
+    assert_eq!(doc.get(99), None);
+    assert_eq!(doc.get(usize::MAX), None);
+    assert_eq!(
+        doc.get("nested").get(0),
+        Some(&Yaml::Value(Scalar::String("inner".into())))
+    );
+
+    *doc.get_mut(0).unwrap() = Yaml::Value(Scalar::String("updated".into()));
+    assert_eq!(doc[0], Yaml::Value(Scalar::String("updated".into())));
+    assert_eq!(doc.get_mut(99), None);
+    assert_eq!(doc.get_mut(usize::MAX), None);
+
+    let mut scalar = Yaml::Value(Scalar::Integer(3));
+    assert_eq!(scalar.get(0), None);
+    assert_eq!(scalar.get_mut(0), None);
+}
+
+#[test]
+fn yaml_owned_safely_index_integer_mapping_keys() {
+    let mut doc = YamlOwned::load_from_str(
+        r#"
+0: foo
+1: bar
+"2": baz
+"#,
+    )
+    .unwrap()
+    .remove(0);
+
+    assert_eq!(doc[0], YamlOwned::Value(ScalarOwned::String("foo".into())));
+    assert_eq!(
+        doc.get(0),
+        Some(&YamlOwned::Value(ScalarOwned::String("foo".into())))
+    );
+    assert_eq!(doc.get(2), None);
+    assert_eq!(
+        doc.get("2"),
+        Some(&YamlOwned::Value(ScalarOwned::String("baz".into())))
+    );
+    assert_eq!(doc.get(99), None);
+    assert_eq!(doc.get(usize::MAX), None);
+
+    *doc.get_mut(0).unwrap() = YamlOwned::Value(ScalarOwned::String("updated".into()));
+    assert_eq!(
+        doc[0],
+        YamlOwned::Value(ScalarOwned::String("updated".into()))
+    );
+    assert_eq!(doc.get_mut(usize::MAX), None);
+}
+
+#[test]
+fn marked_yaml_safely_index_integer_mapping_keys() {
+    let mut doc = MarkedYaml::load_from_str(
+        r#"
+0: foo
+1: bar
+"2": baz
+"#,
+    )
+    .unwrap()
+    .remove(0);
+
+    assert_eq!(
+        doc.data[0].data,
+        YamlData::Value(Scalar::String("foo".into()))
+    );
+    assert_eq!(
+        doc.get(0).map(|n| &n.data),
+        Some(&YamlData::Value(Scalar::String("foo".into())))
+    );
+    assert_eq!(
+        doc.data.get(0).map(|n| &n.data),
+        Some(&YamlData::Value(Scalar::String("foo".into())))
+    );
+    assert_eq!(doc.get(2), None);
+    assert_eq!(doc.data.get(2), None);
+    assert_eq!(
+        doc.get("2").map(|n| &n.data),
+        Some(&YamlData::Value(Scalar::String("baz".into())))
+    );
+    assert_eq!(doc.get(usize::MAX), None);
+    assert_eq!(doc.data.get(usize::MAX), None);
+
+    doc.get_mut(0).unwrap().data = YamlData::Value(Scalar::String("updated".into()));
+    assert_eq!(
+        doc.data[0].data,
+        YamlData::Value(Scalar::String("updated".into()))
+    );
+    doc.data.get_mut(1).unwrap().data = YamlData::Value(Scalar::String("updated2".into()));
+    assert_eq!(
+        doc.get(1).map(|n| &n.data),
+        Some(&YamlData::Value(Scalar::String("updated2".into())))
+    );
+    assert_eq!(doc.get_mut(usize::MAX), None);
+}
+
+#[test]
+fn marked_yaml_owned_safely_index_integer_mapping_keys() {
+    let mut doc = MarkedYamlOwned::load_from_str(
+        r#"
+0: foo
+1: bar
+"2": baz
+"#,
+    )
+    .unwrap()
+    .remove(0);
+
+    assert_eq!(
+        doc.data[0].data,
+        YamlDataOwned::Value(ScalarOwned::String("foo".into()))
+    );
+    assert_eq!(
+        doc.get(0).map(|n| &n.data),
+        Some(&YamlDataOwned::Value(ScalarOwned::String("foo".into())))
+    );
+    assert_eq!(
+        doc.data.get(0).map(|n| &n.data),
+        Some(&YamlDataOwned::Value(ScalarOwned::String("foo".into())))
+    );
+    assert_eq!(doc.get(2), None);
+    assert_eq!(doc.data.get(2), None);
+    assert_eq!(doc.get(usize::MAX), None);
+
+    doc.get_mut(0).unwrap().data = YamlDataOwned::Value(ScalarOwned::String("updated".into()));
+    assert_eq!(
+        doc.data[0].data,
+        YamlDataOwned::Value(ScalarOwned::String("updated".into()))
+    );
+    doc.data.get_mut(1).unwrap().data =
+        YamlDataOwned::Value(ScalarOwned::String("updated2".into()));
+    assert_eq!(
+        doc.get(1).map(|n| &n.data),
+        Some(&YamlDataOwned::Value(ScalarOwned::String(
+            "updated2".into()
+        )))
+    );
+    assert_eq!(doc.get_mut(usize::MAX), None);
 }
