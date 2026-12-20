@@ -18,6 +18,9 @@
   ([+174](https://github.com/saphyr-rs/saphyr/pull/174))
   ([+181](https://github.com/saphyr-rs/saphyr/pull/181))
 
+- Integer keys are now supported when using `get(..)` to access mapping values.
+  ([+182](https://github.com/saphyr-rs/saphyr/pull/182))
+
 **Fixes**:
 
 - `parse_representation()` now preserves nodes and non-core tags.
