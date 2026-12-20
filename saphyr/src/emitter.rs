@@ -893,4 +893,32 @@ mod test {
         emitter.multiline(true);
         emitter.dump(&parsed[0]).unwrap();
     }
+
+    #[test]
+    fn test_numeric_key_len() {
+        for value in [0, 1, 9, 10, i64::MAX, -1, -9, -10, i64::MIN] {
+            assert_eq!(
+                super::i64_len(value),
+                alloc::format!("{value}").len(),
+                "i64_len({value})"
+            );
+        }
+
+        for (value, expected) in [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (1.0, "1.0"),
+            (-1.0, "-1.0"),
+            (9.0, "9.0"),
+            (10.0, "10.0"),
+            (-10.0, "-10.0"),
+            (1.5, "1.5"),
+            (-1.5, "-1.5"),
+            (f64::NAN, ".nan"),
+            (f64::INFINITY, ".inf"),
+            (f64::NEG_INFINITY, "-.inf"),
+        ] {
+            assert_eq!(super::f64_len(value), expected.len(), "f64_len({value:?})");
+        }
+    }
 }
