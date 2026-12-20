@@ -76,11 +76,13 @@ impl MarkedYamlOwned {
         }
     }
 
-    /// Convert a string to a  scalar node, abiding by the given metadata.
+    /// Convert a string to a scalar node, abiding by the given metadata.
     ///
-    /// The variant returned by this function will always be a [`YamlDataOwned::Value`], unless the
-    /// tag forces a particular type and the representation cannot be parsed as this type, in which
-    /// case it returns a [`YamlDataOwned::BadValue`].
+    /// If `tag` is `Some` and not a YAML Core Schema tag, the returned node is wrapped in
+    /// [`YamlDataOwned::Tagged`] around the value parsed without the tag. Otherwise, the variant
+    /// returned by this function will be a [`YamlDataOwned::Value`], unless the tag forces a
+    /// particular type and the representation cannot be parsed as this type, in which case it
+    /// returns a [`YamlDataOwned::BadValue`].
     ///
     /// The returned node is created with a default [`Span`].
     #[must_use]
@@ -89,16 +91,18 @@ impl MarkedYamlOwned {
         style: ScalarStyle,
         tag: Option<&Cow<'_, Tag>>,
     ) -> Self {
-        ScalarOwned::parse_from_cow_and_metadata(v, style, tag).map_or_else(
-            || Self {
-                data: YamlDataOwned::BadValue,
-                span: Span::default(),
-            },
-            |v| Self {
-                data: YamlDataOwned::Value(v),
-                span: Span::default(),
-            },
-        )
+        let data = match tag {
+            Some(tag) if !tag.is_yaml_core_schema() => YamlDataOwned::Tagged(
+                tag.as_ref().clone(),
+                Box::new(Self::value_from_cow_and_metadata(v, style, None)),
+            ),
+            _ => ScalarOwned::parse_from_cow_and_metadata(v, style, tag)
+                .map_or(YamlDataOwned::BadValue, YamlDataOwned::Value),
+        };
+        Self {
+            data,
+            span: Span::default(),
+        }
     }
 }
 
@@ -170,11 +174,19 @@ impl LoadableYamlNode<'_> for MarkedYamlOwned {
     }
 
     fn is_sequence(&self) -> bool {
-        self.data.is_sequence()
+        match &self.data {
+            YamlDataOwned::Sequence(_) => true,
+            YamlDataOwned::Tagged(_, node) => LoadableYamlNode::is_sequence(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_mapping(&self) -> bool {
-        self.data.is_mapping()
+        match &self.data {
+            YamlDataOwned::Mapping(_) => true,
+            YamlDataOwned::Tagged(_, node) => LoadableYamlNode::is_mapping(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_badvalue(&self) -> bool {
@@ -189,15 +201,19 @@ impl LoadableYamlNode<'_> for MarkedYamlOwned {
     }
 
     fn sequence_mut(&mut self) -> &mut Vec<Self> {
-        self.data
-            .as_vec_mut()
-            .expect("Called sequence_mut on a non-array")
+        match &mut self.data {
+            YamlDataOwned::Sequence(vec) => vec,
+            YamlDataOwned::Tagged(_, node) => node.sequence_mut(),
+            _ => panic!("Called sequence_mut on a non-array"),
+        }
     }
 
     fn mapping_mut(&mut self) -> &mut LinkedHashMap<Self::HashKey, Self> {
-        self.data
-            .as_mapping_mut()
-            .expect("Called mapping_mut on a non-hash")
+        match &mut self.data {
+            YamlDataOwned::Mapping(map) => map,
+            YamlDataOwned::Tagged(_, node) => node.mapping_mut(),
+            _ => panic!("Called mapping_mut on a non-hash"),
+        }
     }
 
     fn take(&mut self) -> Self {

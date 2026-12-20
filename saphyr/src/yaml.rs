@@ -166,11 +166,19 @@ impl<'input> LoadableYamlNode<'input> for Yaml<'input> {
     }
 
     fn is_sequence(&self) -> bool {
-        self.is_sequence()
+        match self {
+            Self::Sequence(_) => true,
+            Self::Tagged(_, node) => LoadableYamlNode::is_sequence(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_mapping(&self) -> bool {
-        self.is_mapping()
+        match self {
+            Self::Mapping(_) => true,
+            Self::Tagged(_, node) => LoadableYamlNode::is_mapping(node.as_ref()),
+            _ => false,
+        }
     }
 
     fn is_badvalue(&self) -> bool {
@@ -178,13 +186,19 @@ impl<'input> LoadableYamlNode<'input> for Yaml<'input> {
     }
 
     fn sequence_mut(&mut self) -> &mut Vec<Self> {
-        self.as_vec_mut()
-            .expect("Called sequence_mut on a non-array")
+        match self {
+            Self::Sequence(vec) => vec,
+            Self::Tagged(_, node) => node.sequence_mut(),
+            _ => panic!("Called sequence_mut on a non-array"),
+        }
     }
 
     fn mapping_mut(&mut self) -> &mut LinkedHashMap<Self::HashKey, Self> {
-        self.as_mapping_mut()
-            .expect("Called mapping_mut on a non-hash")
+        match self {
+            Self::Mapping(map) => map,
+            Self::Tagged(_, node) => node.mapping_mut(),
+            _ => panic!("Called mapping_mut on a non-hash"),
+        }
     }
 
     fn into_tagged(self, tag: Cow<'input, Tag>) -> Self {
