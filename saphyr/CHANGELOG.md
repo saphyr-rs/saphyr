@@ -56,6 +56,9 @@
   1024 character limit as specified by the YAML spec.
   ([+174](https://github.com/saphyr-rs/saphyr/pull/174))
 
+- `Tagged` is now consistently handled in `LoadableYamlNode` and `value_from_cow_and_metadata`.
+  ([+183](https://github.com/saphyr-rs/saphyr/pull/183))
+
 
 ## v0.4.1
 
