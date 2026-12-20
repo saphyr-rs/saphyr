@@ -572,7 +572,22 @@ fn test_emit_long_tagged_non_string_keys_round_trip() {
     // Tagged keys of other scalar types are short, but a long tag can still push them past the
     // limit. Ensure that `!`, the tag, a space and the value all fit within the 1024 characters
     // as mandated by the YAML spec.
-    for value in ["1", "1.5", "2.0", "-.inf", ".nan", "~", "true", "false"] {
+    for value in [
+        "0",
+        "1",
+        "-1",
+        "-9223372036854775808",
+        "0.0",
+        "-0.0",
+        "1.5",
+        "2.0",
+        "-2.0",
+        "-.inf",
+        ".nan",
+        "~",
+        "true",
+        "false",
+    ] {
         for width in [1024, 1025] {
             let tag = "t".repeat(width - 2 - value.len());
             let input = format!("? !{tag} {value}\n: 1\n");

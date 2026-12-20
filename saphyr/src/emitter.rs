@@ -695,11 +695,8 @@ fn write_uri_escaped(f: &mut fmt::Formatter<'_>, string: &str, shorthand: bool) 
 /// Length of an i64 `value` when written to a string.
 #[inline]
 fn i64_len(value: i64) -> usize {
-    if value >= 0 {
-        value.ilog10() as usize + 1
-    } else {
-        value.ilog10() as usize + 2 // "-" sign
-    }
+    let digits = value.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1;
+    digits + usize::from(value < 0) // "-" sign
 }
 
 /// Length of an f64 `value` when written to a string.
@@ -717,11 +714,8 @@ fn f64_len(value: f64) -> usize {
         // TODO: rework this to eliminate any chance of truncation.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let abs_value = value.abs() as u64;
-        if value >= 0.0 {
-            abs_value.ilog10() as usize + 1 + 2 // trailing ".0"
-        } else {
-            abs_value.ilog10() as usize + 1 + 3 // trailing ".0" and "-" sign
-        }
+        let digits = abs_value.checked_ilog10().unwrap_or(0) as usize + 1;
+        digits + 2 + usize::from(value.is_sign_negative()) // trailing ".0" and "-" sign
     } else {
         // TODO: calculate the float's length without allocating a string.
         format!("{value}").len()
@@ -898,5 +892,33 @@ mod test {
         let mut emitter = YamlEmitter::new(&mut output);
         emitter.multiline(true);
         emitter.dump(&parsed[0]).unwrap();
+    }
+
+    #[test]
+    fn test_numeric_key_len() {
+        for value in [0, 1, 9, 10, i64::MAX, -1, -9, -10, i64::MIN] {
+            assert_eq!(
+                super::i64_len(value),
+                alloc::format!("{value}").len(),
+                "i64_len({value})"
+            );
+        }
+
+        for (value, expected) in [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (1.0, "1.0"),
+            (-1.0, "-1.0"),
+            (9.0, "9.0"),
+            (10.0, "10.0"),
+            (-10.0, "-10.0"),
+            (1.5, "1.5"),
+            (-1.5, "-1.5"),
+            (f64::NAN, ".nan"),
+            (f64::INFINITY, ".inf"),
+            (f64::NEG_INFINITY, "-.inf"),
+        ] {
+            assert_eq!(super::f64_len(value), expected.len(), "f64_len({value:?})");
+        }
     }
 }
