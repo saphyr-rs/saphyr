@@ -1813,7 +1813,10 @@ impl<'input, T: Input> Scanner<'input, T> {
             ));
         }
 
-        if self.mark.col < indent && (self.mark.col as isize) > self.indent {
+        // A document marker is never content: it ends a scalar that has no content lines.
+        self.input.lookahead(4);
+        let at_document_marker = self.mark.col == 0 && self.input.next_is_document_indicator();
+        if self.mark.col < indent && (self.mark.col as isize) > self.indent && !at_document_marker {
             return Err(ScanError::new_str(
                 self.mark,
                 "wrongly indented line in block scalar",

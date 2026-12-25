@@ -479,6 +479,41 @@ fn test_empty_block_scalar_at_eof_is_empty() {
 }
 
 #[test]
+fn test_empty_block_scalar_before_document_marker() {
+    // A document marker is not content (YAML 1.2.2, 9.1.2), so it is not a wrongly indented line.
+    for (header, contents) in [
+        ("|2\n", ""),
+        (">2\n", ""),
+        ("|2+\n\n", "\n"),
+        ("|\n \n", ""),
+        ("|+\n  \n\n", "\n\n"),
+        ("--- >1-\n", ""),
+    ] {
+        for end in ["...\n", "...", "---\na\n", "--- a\n"] {
+            let s = format!("{header}{end}");
+            let events = run_parser(&s).unwrap();
+            let scalars: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Scalar(value, ..) => Some(value.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            let expected: &[&str] = if end.contains('a') {
+                &[contents, "a"]
+            } else {
+                &[contents]
+            };
+            assert_eq!(scalars, expected, "for {s:?}");
+        }
+    }
+
+    // Without a blank after it, `...` and `---` are not document markers.
+    assert!(run_parser("|2\n...a\n").is_err());
+    assert!(run_parser("|2\n ...\n").is_err());
+}
+
+#[test]
 fn test_explicit_key_at_eof() {
     // `b-comment` may be the end of the input (YAML 1.2.2, 6.6), so nothing needs to follow `?`.
     for (s, with_break) in [("?", "?\n"), ("- ?", "- ?\n")] {

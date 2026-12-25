@@ -34,6 +34,9 @@
   `peek()` on a fresh parser followed by `load()` would fail on valid YAML.
   ([+178](https://github.com/saphyr-rs/saphyr/pull/178))
 
+- A document marker after a top-level block scalar without content is no longer rejected as
+  a wrongly indented line, as in `|2` followed by `...`.
+
 
 ## v0.4.1
 
