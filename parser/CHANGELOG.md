@@ -34,6 +34,9 @@
   `peek()` on a fresh parser followed by `load()` would fail on valid YAML.
   ([+178](https://github.com/saphyr-rs/saphyr/pull/178))
 
+- The parser now accepts a comment after an empty block scalar with an indentation indicator.
+  ([+184](https://github.com/saphyr-rs/saphyr/pull/184))
+
 
 ## v0.4.1
 
