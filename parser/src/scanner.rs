@@ -1816,7 +1816,14 @@ impl<'input, T: Input> Scanner<'input, T> {
         // A document marker is never content: it ends a scalar that has no content lines.
         self.input.lookahead(4);
         let at_document_marker = self.mark.col == 0 && self.input.next_is_document_indicator();
-        if self.mark.col < indent && (self.mark.col as isize) > self.indent && !at_document_marker {
+        // With an explicit indentation indicator, a less indented comment ends the empty scalar.
+        // Without one, the leading empty lines are indented more than the first non-empty line,
+        // which is an error.
+        if self.mark.col < indent
+            && (self.mark.col as isize) > self.indent
+            && !at_document_marker
+            && !(increment > 0 && self.input.peek() == '#')
+        {
             return Err(ScanError::new_str(
                 self.mark,
                 "wrongly indented line in block scalar",

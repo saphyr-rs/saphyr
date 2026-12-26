@@ -36,6 +36,8 @@
 
 - A document marker after a top-level block scalar without content is no longer rejected as
   a wrongly indented line, as in `|2` followed by `...`.
+- The parser now accepts a comment after an empty block scalar with an indentation indicator.
+  ([+184](https://github.com/saphyr-rs/saphyr/pull/184))
 
 
 ## v0.4.1
