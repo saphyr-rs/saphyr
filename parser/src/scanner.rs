@@ -1813,13 +1813,9 @@ impl<'input, T: Input> Scanner<'input, T> {
             ));
         }
 
-        // With an explicit indentation indicator, a less indented comment ends the empty scalar.
-        // Without one, the leading empty lines are indented more than the first non-empty line,
-        // which is an error.
-        if self.mark.col < indent
-            && (self.mark.col as isize) > self.indent
-            && !(increment > 0 && self.input.peek() == '#')
-        {
+        self.input.lookahead(4);
+        let at_document_marker = self.mark.col == 0 && self.input.next_is_document_indicator();
+        if self.mark.col < indent && (self.mark.col as isize) > self.indent && !at_document_marker {
             return Err(ScanError::new_str(
                 self.mark,
                 "wrongly indented line in block scalar",
