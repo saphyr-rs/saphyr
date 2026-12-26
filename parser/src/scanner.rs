@@ -1814,8 +1814,11 @@ impl<'input, T: Input> Scanner<'input, T> {
         }
 
         self.input.lookahead(4);
-        let at_document_marker = self.mark.col == 0 && self.input.next_is_document_indicator();
-        if self.mark.col < indent && (self.mark.col as isize) > self.indent && !at_document_marker {
+        if self.mark.col < indent
+            && (self.mark.col as isize) > self.indent
+            && !(increment > 0 && self.input.peek() == '#')
+            && !(self.mark.col == 0 && self.input.next_is_document_indicator())
+        {
             return Err(ScanError::new_str(
                 self.mark,
                 "wrongly indented line in block scalar",
