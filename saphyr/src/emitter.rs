@@ -62,65 +62,28 @@ pub type EmitResult = Result<(), EmitError>;
 fn escape_str(writer: &mut dyn fmt::Write, string: &str) -> Result<(), fmt::Error> {
     writer.write_str("\"")?;
 
-    let bytes = string.as_bytes();
-    let mut start = 0;
-
-    while start < bytes.len() {
-        let Some(i) = bytes[start..]
-            .iter()
-            .position(|&b| matches!(b, b'"' | b'\\' | b'\x00'..=b'\x1f' | b'\x7f'))
-        else {
-            writer.write_str(&string[start..])?;
-            break;
-        };
-
-        let i = start + i;
-
-        if start < i {
-            writer.write_str(&string[start..i])?;
+    for char in string.chars() {
+        match char {
+            '"' => writer.write_str("\\\"")?,
+            '\\' => writer.write_str("\\\\")?,
+            '\x08' => writer.write_str("\\b")?,
+            '\t' => writer.write_str("\\t")?,
+            '\n' => writer.write_str("\\n")?,
+            '\x0c' => writer.write_str("\\f")?,
+            '\r' => writer.write_str("\\r")?,
+            // Non-LF line breaks (YAML 1.2.2, 5.4) would be folded if written raw.
+            '\u{0085}' => writer.write_str("\\N")?,
+            '\u{2028}' => writer.write_str("\\L")?,
+            '\u{2029}' => writer.write_str("\\P")?,
+            // Remaining control characters and non-`c-printable` characters
+            // (C1 controls, U+FFFE, U+FFFF) cannot appear raw (YAML 1.2.2, 5.1).
+            char if matches!(char, '\x00'..='\x1f' | '\x7f')
+                || !char_traits::is_printable(char) =>
+            {
+                write!(writer, "\\u{:04x}", char as u32)?;
+            }
+            char => writer.write_char(char)?,
         }
-
-        let escaped = match bytes[i] {
-            b'"' => "\\\"",
-            b'\\' => "\\\\",
-            b'\x00' => "\\u0000",
-            b'\x01' => "\\u0001",
-            b'\x02' => "\\u0002",
-            b'\x03' => "\\u0003",
-            b'\x04' => "\\u0004",
-            b'\x05' => "\\u0005",
-            b'\x06' => "\\u0006",
-            b'\x07' => "\\u0007",
-            b'\x08' => "\\b",
-            b'\t' => "\\t",
-            b'\n' => "\\n",
-            b'\x0b' => "\\u000b",
-            b'\x0c' => "\\f",
-            b'\r' => "\\r",
-            b'\x0e' => "\\u000e",
-            b'\x0f' => "\\u000f",
-            b'\x10' => "\\u0010",
-            b'\x11' => "\\u0011",
-            b'\x12' => "\\u0012",
-            b'\x13' => "\\u0013",
-            b'\x14' => "\\u0014",
-            b'\x15' => "\\u0015",
-            b'\x16' => "\\u0016",
-            b'\x17' => "\\u0017",
-            b'\x18' => "\\u0018",
-            b'\x19' => "\\u0019",
-            b'\x1a' => "\\u001a",
-            b'\x1b' => "\\u001b",
-            b'\x1c' => "\\u001c",
-            b'\x1d' => "\\u001d",
-            b'\x1e' => "\\u001e",
-            b'\x1f' => "\\u001f",
-            b'\x7f' => "\\u007f",
-            _ => unreachable!(),
-        };
-
-        writer.write_str(escaped)?;
-        start = i + 1;
     }
 
     writer.write_str("\"")?;
@@ -740,15 +703,16 @@ fn escaped_str_len(string: &str) -> usize {
     if string.len() > MAX_IMPLICIT_KEY_LEN {
         return string.len();
     }
-    2 + string.bytes().map(escaped_len).sum::<usize>()
+    2 + string.chars().map(escaped_len).sum::<usize>()
 }
 
-/// Length of one byte of a double-quoted scalar once escaped, mirroring [`escape_str`].
-fn escaped_len(byte: u8) -> usize {
-    match byte {
-        b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
-        b'\x00'..=b'\x1f' | b'\x7f' => 6,
-        _ => 1,
+/// Length of one character of a double-quoted scalar once escaped, mirroring [`escape_str`].
+fn escaped_len(char: char) -> usize {
+    match char {
+        '"' | '\\' | '\x08' | '\t' | '\n' | '\x0c' | '\r' | '\u{0085}' | '\u{2028}'
+        | '\u{2029}' => 2,
+        char if matches!(char, '\x00'..='\x1f' | '\x7f') || !char_traits::is_printable(char) => 6,
+        char => char.len_utf8(),
     }
 }
 
@@ -774,6 +738,11 @@ fn need_quotes(string: &str) -> bool {
 
     string.is_empty()
         || need_quotes_spaces(string)
+        // Non-`c-printable` characters cannot appear raw, and non-LF line
+        // breaks would be folded in a plain scalar (YAML 1.2.2, 5.1/5.4).
+        || string
+            .chars()
+            .any(|char| !char_traits::is_printable(char) || char_traits::is_yaml_line_break(char))
         || string.starts_with(|character: char| {
             matches!(
                 character,
@@ -871,6 +840,17 @@ mod test {
             ("a\x7fb", "\"a\\u007fb\""),
             // BOMs inside documents may only appear within quoted scalars (YAML 1.2.2, 5.2)
             ("a\u{feff}b", "\"a\u{feff}b\""),
+            // Non-LF line breaks are folded by other parsers in plain scalars
+            // (YAML 1.2.2, 5.4), so they must be escaped in double quotes.
+            ("a\u{0085}b", "\"a\\Nb\""),
+            ("a\u{2028}b", "\"a\\Lb\""),
+            ("a\u{2029}b", "\"a\\Pb\""),
+            // C1 controls and noncharacters are not `c-printable`
+            // (YAML 1.2.2, 5.1) and are rejected raw by other parsers.
+            ("a\u{0080}b", "\"a\\u0080b\""),
+            ("a\u{009f}b", "\"a\\u009fb\""),
+            ("a\u{fffe}b", "\"a\\ufffeb\""),
+            ("a\u{ffff}b", "\"a\\uffffb\""),
         ] {
             let yaml = Yaml::Value(crate::Scalar::String(input.into()));
             let mut output = String::new();
