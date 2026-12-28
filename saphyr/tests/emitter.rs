@@ -760,6 +760,34 @@ fn test_emit_representation_block_scalar_edge_cases() {
 }
 
 #[test]
+fn test_emit_representation_multiline_plain() {
+    // The value of a plain scalar holds a line break for every empty line. Written verbatim, the
+    // line break would be folded into a space or the text after it would be a node of its own.
+    for input in [
+        "one\n\ntwo\n",
+        "a: one\n\n  two\n\n\n  three\nb: 1\n",
+        "- one\n\n  - two\n- 'three'\n",
+        "a:\n  b: !custom one\n\n    two\n",
+        "? one\n\n  two\n: 1\n",
+    ] {
+        assert_lazy_roundtrip_value(input);
+    }
+
+    // With indentation, these are not document markers.
+    for input in [" --- a\n", " ... a\n", " --- a: 1\n"] {
+        assert_lazy_roundtrip_value(input);
+    }
+
+    // Single-line plain scalars stay plain.
+    let input = "---\na: one two\nb: 1.50\nc: -- d\ne: 0x1F";
+    assert_eq!(assert_lazy_roundtrip_value(input), input);
+
+    // The escaped form exceeds the 1024-char implicit key limit.
+    let output = assert_lazy_roundtrip_value(&format!("? a{}  b\n: 1\n", "\n".repeat(600)));
+    assert!(output.contains("\n? \""), "emitted: {output:?}");
+}
+
+#[test]
 fn test_emit_representation_nested_and_tagged() {
     let input = r#"---
 plain: hello world
