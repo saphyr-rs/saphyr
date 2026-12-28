@@ -1,6 +1,13 @@
 # Changelog
 
 
+## v0.5.1
+
+**Changes**:
+
+- Update to [saphyr-parser v0.5.1](https://crates.io/crates/saphyr-parser/0.5.1).
+
+
 ## v0.5.0
 
 **Changes**:

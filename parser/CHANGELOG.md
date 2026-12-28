@@ -6,6 +6,14 @@
   contain no functional changes.
 
 
+## v0.5.1
+
+**Changes**:
+
+- The parser now avoids an extra memory allocation for small string scalars.
+  ([+186](https://github.com/saphyr-rs/saphyr/pull/186))
+
+
 ## v0.5.0
 
 **Changes**:
