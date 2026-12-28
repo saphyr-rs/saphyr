@@ -92,6 +92,34 @@ fn test_quoted() {
 }
 
 #[test]
+fn test_quoted_ends_at_closing_quote() {
+    for (input, expected) in [
+        ("foo: 'bar'  # baz\n", [("foo", "foo"), ("bar", "'bar'")]),
+        ("foo: \"bar\"\t \n", [("foo", "foo"), ("bar", "\"bar\"")]),
+        ("'foo'  : \"bar\"", [("foo", "'foo'"), ("bar", "\"bar\"")]),
+        ("- 'foo' \n- 'bar' ", [("foo", "'foo'"), ("bar", "'bar'")]),
+        (
+            "['foo' , \"bar\" # baz\n]",
+            [("foo", "'foo'"), ("bar", "\"bar\"")],
+        ),
+        (
+            "{'foo' : 'é\n  b' }",
+            [("foo", "'foo'"), ("é b", "'é\n  b'")],
+        ),
+        (
+            "foo: !!str 'bar' # baz",
+            [("foo", "foo"), ("bar", "!!str 'bar'")],
+        ),
+    ] {
+        assert_eq!(
+            deref_pairs(&run_parser_and_deref_scalar_spans(input).unwrap()),
+            expected,
+            "input {input:?}"
+        );
+    }
+}
+
+#[test]
 fn test_literal() {
     assert_eq!(
         deref_pairs(&run_parser_and_deref_scalar_spans("foo: |\n  bar").unwrap()),
