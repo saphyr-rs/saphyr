@@ -1539,6 +1539,7 @@ impl<'input, T: Input> Scanner<'input, T> {
 
         let start_mark = self.mark;
         self.skip_non_blank();
+        let end_mark = self.mark;
         self.skip_ws_to_eol(SkipTabs::Yes)?;
 
         // A flow collection within a flow mapping can be a key. In that case, the value may be
@@ -1551,7 +1552,7 @@ impl<'input, T: Input> Scanner<'input, T> {
         }
 
         self.tokens
-            .push_back(Token(Span::new(start_mark, self.mark), tok));
+            .push_back(Token(Span::new(start_mark, end_mark), tok));
         Ok(())
     }
 
@@ -2136,6 +2137,7 @@ impl<'input, T: Input> Scanner<'input, T> {
 
         // Eat the right quote.
         self.skip_non_blank();
+        let end_mark = self.mark;
         // Ensure there is no invalid trailing content.
         self.skip_ws_to_eol(SkipTabs::Yes)?;
         match self.input.peek() {
@@ -2162,7 +2164,7 @@ impl<'input, T: Input> Scanner<'input, T> {
             ScalarStyle::DoubleQuoted
         };
         Ok(Token(
-            Span::new(start_mark, self.mark),
+            Span::new(start_mark, end_mark),
             TokenType::Scalar(style, string.into()),
         ))
     }
