@@ -125,6 +125,14 @@ fn can_emit_literal_block(string: &str) -> bool {
         && char_traits::is_valid_literal_block_scalar(string)
 }
 
+/// Whether the value of a plain scalar can be written verbatim on a single line.
+///
+/// A line break in the value comes from an empty line in the input, so it would not be read back as
+/// a line break. A document marker is only text if it is indented, which the root node is not.
+fn can_emit_plain(string: &str) -> bool {
+    !string.contains('\n') && !has_document_marker_line(string)
+}
+
 impl<'a> YamlEmitter<'a> {
     /// Create a new emitter serializing into `writer`.
     pub fn new(writer: &'a mut dyn fmt::Write) -> Self {
@@ -297,7 +305,13 @@ impl<'a> YamlEmitter<'a> {
                     write!(self.writer, "{} ", WrittenTag(tag))?;
                 }
                 match style {
-                    saphyr_parser::ScalarStyle::Plain => write!(self.writer, "{v}")?,
+                    saphyr_parser::ScalarStyle::Plain => {
+                        if can_emit_plain(v) {
+                            write!(self.writer, "{v}")?;
+                        } else {
+                            escape_str(self.writer, v)?;
+                        }
+                    }
                     saphyr_parser::ScalarStyle::SingleQuoted => {
                         if can_emit_single_quoted(v) {
                             escape_single_quoted(self.writer, v)?;
@@ -548,7 +562,7 @@ fn is_long_key(key: &Yaml) -> bool {
         Yaml::Representation(s, style, tag) => {
             let tag_width = tag.as_ref().map_or(0, |tag| tag_len(tag) + 1);
             let scalar_width = match *style {
-                saphyr_parser::ScalarStyle::Plain => s.len(),
+                saphyr_parser::ScalarStyle::Plain if can_emit_plain(s) => s.len(),
                 saphyr_parser::ScalarStyle::SingleQuoted if can_emit_single_quoted(s) => {
                     if s.len() > MAX_IMPLICIT_KEY_LEN {
                         s.len()
@@ -556,7 +570,8 @@ fn is_long_key(key: &Yaml) -> bool {
                         2 + s.len() + s.bytes().filter(|&b| b == b'\'').count()
                     }
                 }
-                saphyr_parser::ScalarStyle::SingleQuoted
+                saphyr_parser::ScalarStyle::Plain
+                | saphyr_parser::ScalarStyle::SingleQuoted
                 | saphyr_parser::ScalarStyle::DoubleQuoted
                 | saphyr_parser::ScalarStyle::Literal
                 | saphyr_parser::ScalarStyle::Folded => escaped_str_len(s),
