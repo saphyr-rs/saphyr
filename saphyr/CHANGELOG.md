@@ -10,6 +10,9 @@
 - The emitter now escapes non-printable and non-LF line-break characters.
   ([+187](https://github.com/saphyr-rs/saphyr/pull/187))
 
+- The emitter now quotes plain representations that span multiple lines.
+  ([+188](https://github.com/saphyr-rs/saphyr/pull/188))
+
 
 ## v0.5.0
 
