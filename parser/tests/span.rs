@@ -120,6 +120,22 @@ fn test_quoted_ends_at_closing_quote() {
 }
 
 #[test]
+fn test_flow_collection_ends_at_closing_bracket() {
+    assert_eq!(
+        run_parser_and_deref_seq_spans("foo: [a, [b ] , c ]  # d\n").unwrap(),
+        ["[b ]", "[a, [b ] , c ]"]
+    );
+
+    let input = "- {a: {b: c } } # d\n";
+    let ends: Vec<_> = Parser::new_from_str(input)
+        .map(Result::unwrap)
+        .filter(|(event, _)| matches!(event, Event::MappingEnd))
+        .map(|(_, span)| &input[span.start.index()..span.end.index()])
+        .collect();
+    assert_eq!(ends, ["}", "}"]);
+}
+
+#[test]
 fn test_literal() {
     assert_eq!(
         deref_pairs(&run_parser_and_deref_scalar_spans("foo: |\n  bar").unwrap()),
