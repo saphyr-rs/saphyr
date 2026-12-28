@@ -1,11 +1,11 @@
 # Changelog
 
 
-## v0.5.1
+## v0.6.0
 
 **Changes**:
 
-- Update to [saphyr-parser v0.5.1](https://crates.io/crates/saphyr-parser/0.5.1).
+- Update to [saphyr-parser v0.6.0](https://crates.io/crates/saphyr-parser/0.6.0).
 
 - The emitter now escapes non-printable and non-LF line-break characters.
   ([+187](https://github.com/saphyr-rs/saphyr/pull/187))

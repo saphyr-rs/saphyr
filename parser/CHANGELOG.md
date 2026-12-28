@@ -6,7 +6,12 @@
   contain no functional changes.
 
 
-## v0.5.1
+## v0.6.0
+
+**Breaking Changes**:
+
+- The parser now ends quoted scalar and flow collection spans at the closing character.
+  ([+189](https://github.com/saphyr-rs/saphyr/pull/189))
 
 **Changes**:
 
