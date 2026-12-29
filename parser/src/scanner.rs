@@ -21,8 +21,8 @@ use thiserror::Error;
 
 use crate::{
     char_traits::{
-        as_hex, is_anchor_char, is_blank_or_breakz, is_break, is_breakz, is_flow, is_hex,
-        is_tag_char, is_uri_char, is_yaml_non_break,
+        as_hex, is_anchor_char, is_blank_or_breakz, is_bom, is_break, is_breakz, is_flow, is_hex,
+        is_printable, is_tag_char, is_uri_char, is_yaml_non_break,
     },
     input::{Input, SkipTabs},
 };
@@ -750,6 +750,12 @@ impl<'input, T: Input> Scanner<'input, T> {
                     ));
                 }
                 return Ok(());
+            }
+        }
+
+        if let Some(c) = self.input.peek_opt() {
+            if !is_printable(c) {
+                return Err(ScanError::new_str(self.mark, "found unprintable character"));
             }
         }
 
@@ -2206,6 +2212,9 @@ impl<'input, T: Input> Scanner<'input, T> {
                 // Check for an escape sequence.
                 '\\' if !single => {
                     string.push(self.resolve_flow_scalar_escape_sequence(start_mark)?);
+                }
+                c if !is_printable(c) && !is_bom(c) => {
+                    return Err(ScanError::new_str(self.mark, "found unprintable character"));
                 }
                 c => {
                     string.push(c);

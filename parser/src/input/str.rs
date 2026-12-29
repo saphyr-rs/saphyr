@@ -256,6 +256,8 @@ impl Input for StrInput<'_> {
             ':' if is_blank_or_breakz(nc) || (in_flow && is_flow(nc)) => false,
             // A byte order mark isn't a plain scalar character, see 5.2. Character Encodings
             '\u{FEFF}' => false,
+            // Only printable characters may appear raw, see 5.1. Character Set
+            c if !crate::char_traits::is_printable(c) => false,
             c if in_flow && is_flow(c) => false,
             _ => true,
         }
