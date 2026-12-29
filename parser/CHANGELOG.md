@@ -18,6 +18,9 @@
 - The parser now avoids an extra memory allocation for small string scalars.
   ([+186](https://github.com/saphyr-rs/saphyr/pull/186))
 
+- The parser now rejects unprintable charcters in the stream.
+  ([+190](https://github.com/saphyr-rs/saphyr/pull/190))
+
 
 ## v0.5.0
 
