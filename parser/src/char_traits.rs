@@ -84,13 +84,28 @@ pub fn is_bom(c: char) -> bool {
     c == '\u{FEFF}'
 }
 
-/// Check whether the character is a YAML non-breaking character, that is, not nil, a line break,
-/// or the BOM character.
+/// Check whether the character is printable per YAML 1.2 (`c-printable`).
+#[inline]
+#[must_use]
+pub fn is_printable(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n'
+            | '\r'
+            | '\x20'..='\x7e'
+            | '\u{0085}'
+            | '\u{00a0}'..='\u{d7ff}'
+            | '\u{e000}'..='\u{fffd}'
+            | '\u{10000}'..='\u{10ffff}'
+    )
+}
+
+/// Check whether the character is a YAML non-breaking character, that is, a printable character
+/// that is not a line break or the BOM character.
 #[inline]
 #[must_use]
 pub fn is_yaml_non_break(c: char) -> bool {
-    // TODO(ethiraric, 28/12/2023): is_printable
-    !is_breakz(c) && !is_bom(c)
+    is_printable(c) && !is_breakz(c) && !is_bom(c)
 }
 
 /// Check whether the character is NOT a YAML whitespace (` ` / `\t`).
