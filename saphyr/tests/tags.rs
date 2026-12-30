@@ -531,3 +531,19 @@ fn value_from_cow_and_metadata_tag_consistency() {
         MarkedYamlOwned::value_from_cow_and_metadata("3".into(), ScalarStyle::Plain, Some(&custom))
     );
 }
+
+#[test]
+fn verbatim_core_schema_tag_resolves_like_shorthand() {
+    for (verbatim, shorthand) in [
+        ("!<tag:yaml.org,2002:str> 12", "!!str 12"),
+        ("!<tag:yaml.org,2002:float> 1", "!!float 1"),
+        ("!<tag:yaml.org,2002:int> abc", "!!int abc"),
+        ("!<tag:yaml.org,2002:seq> [a]", "!!seq [a]"),
+    ] {
+        assert_eq!(
+            Yaml::load_from_str(verbatim).unwrap(),
+            Yaml::load_from_str(shorthand).unwrap(),
+            "{verbatim}"
+        );
+    }
+}
