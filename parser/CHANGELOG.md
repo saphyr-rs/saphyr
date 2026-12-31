@@ -24,6 +24,9 @@
 - The parser now treats core schema tags and their shorthands as equivalents.
   ([+191](https://github.com/saphyr-rs/saphyr/pull/191))
 
+* The parser now includes the closing bracket in the span of flow collections.
+  ([+192](https://github.com/saphyr-rs/saphyr/pull/192))
+
 
 ## v0.5.0
 
