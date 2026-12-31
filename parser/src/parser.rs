@@ -1073,17 +1073,15 @@ impl<'input, T: Input> Parser<'input, T> {
         let span: Span = {
             match *self.peek_token()? {
                 Token(mark, TokenType::FlowMappingEnd) => mark,
-                Token(mark, _) => {
+                Token(mark, ref token) => {
                     if !first {
-                        match *self.peek_token()? {
-                            Token(_, TokenType::FlowEntry) => self.skip(),
-                            Token(span, _) => {
-                                return Err(ScanError::new_str(
-                                    span.start,
-                                    "while parsing a flow mapping, did not find expected ',' or '}'",
-                                ));
-                            }
+                        if !matches!(token, TokenType::FlowEntry) {
+                            return Err(ScanError::new_str(
+                                mark.start,
+                                "while parsing a flow mapping, did not find expected ',' or '}'",
+                            ));
                         }
+                        self.skip();
                     }
 
                     match *self.peek_token()? {
@@ -1104,14 +1102,13 @@ impl<'input, T: Input> Parser<'input, T> {
                             self.state = State::FlowMappingValue;
                             return Ok((Event::empty_scalar(), marker));
                         }
-                        Token(_, TokenType::FlowMappingEnd) => (),
+                        // After a trailing comma.
+                        Token(mark, TokenType::FlowMappingEnd) => mark,
                         _ => {
                             self.push_state(State::FlowMappingEmptyValue);
                             return self.parse_node(false, false);
                         }
                     }
-
-                    mark
                 }
             }
         };
@@ -1217,7 +1214,8 @@ impl<'input, T: Input> Parser<'input, T> {
             }
             Token(mark, _) => {
                 self.pop_state();
-                Ok((Event::SequenceEnd, mark))
+                // This token comes after the sequence and is not part of it.
+                Ok((Event::SequenceEnd, Span::empty(mark.start)))
             }
         }
     }

@@ -431,7 +431,7 @@ where
                 let (mut node, anchor_id, tag, node_count, mut height) =
                     self.doc_stack.pop().unwrap();
                 self.open_depth = self.open_depth.saturating_sub(levels(tag.as_ref()));
-                node = node.with_end_marker(mark);
+                node = node.with_end_marker(span.end);
                 if let Some(tag) = tag {
                     if !tag.is_yaml_core_schema() {
                         node = node.into_tagged(tag);

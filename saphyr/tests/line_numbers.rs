@@ -1,4 +1,5 @@
 use saphyr::LoadableYamlNode;
+use saphyr::MarkedYaml;
 use saphyr::MarkedYamlOwned;
 
 #[test]
@@ -89,4 +90,56 @@ fn marked_yaml_from_str_matches_str_parser_after_utf8_directive() {
     assert_eq!(from_str[0].span.end.index(), 10);
     assert_eq!(from_str[0].span.end.line(), 3);
     assert_eq!(from_str[0].span.end.col(), 1);
+}
+
+/// Load `input`, which must be a mapping, and return the text that the span of each value covers.
+fn value_texts(input: &str) -> Vec<String> {
+    let docs = MarkedYaml::load_from_str(input).unwrap();
+    docs[0]
+        .data
+        .as_mapping()
+        .unwrap()
+        .values()
+        .map(|node| {
+            let (start, end) = (node.span.start.index(), node.span.end.index());
+            input.chars().skip(start).take(end - start).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn flow_collection_span_includes_closing_bracket() {
+    let input = "\
+a: [1, 2]
+b: { x: é } # comment
+c: []
+d: !t [1, [2] ]
+e: {x: 1, }
+f: [
+  1,
+]
+";
+    assert_eq!(
+        value_texts(input),
+        [
+            "[1, 2]",
+            "{ x: é }",
+            "[]",
+            "!t [1, [2] ]",
+            "{x: 1, }",
+            "[\n  1,\n]"
+        ]
+    );
+
+    let docs = MarkedYamlOwned::load_from_str("[a, b]").unwrap();
+    assert_eq!(docs[0].span.start.index(), 0);
+    assert_eq!(docs[0].span.end.index(), 6);
+}
+
+#[test]
+fn block_collection_span_ends_before_next_key() {
+    assert_eq!(
+        value_texts("a:\n  - 1\nb:\n  x: 1\nc:\n- 1\n? d\n: 1\n"),
+        ["- 1\n", "x: 1\n", "1\n", "1"]
+    );
 }

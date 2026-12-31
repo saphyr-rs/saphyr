@@ -136,6 +136,33 @@ fn test_flow_collection_ends_at_closing_bracket() {
 }
 
 #[test]
+fn test_flow_mapping_ends_at_closing_brace_after_trailing_comma() {
+    for input in ["{a: b,}", "{a: b , # c\n}", "{a,}", "{a: b}", "{}"] {
+        let (_, span) = Parser::new_from_str(input)
+            .map(Result::unwrap)
+            .find(|(event, _)| matches!(event, Event::MappingEnd))
+            .unwrap();
+        assert_eq!(
+            &input[span.start.index()..span.end.index()],
+            "}",
+            "input {input:?}"
+        );
+        assert_eq!(span.end.index(), input.len(), "input {input:?}");
+    }
+}
+
+#[test]
+fn test_indentless_seq_end_is_empty() {
+    // The token after the sequence is the `?` of the next key.
+    let input = "a:\n- b\n? c\n: d\n";
+    let (_, span) = Parser::new_from_str(input)
+        .map(Result::unwrap)
+        .find(|(event, _)| matches!(event, Event::SequenceEnd))
+        .unwrap();
+    assert_eq!((span.start.index(), span.end.index()), (7, 7));
+}
+
+#[test]
 fn test_literal() {
     assert_eq!(
         deref_pairs(&run_parser_and_deref_scalar_spans("foo: |\n  bar").unwrap()),
