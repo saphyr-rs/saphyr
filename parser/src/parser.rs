@@ -1321,6 +1321,15 @@ impl<'input, T: Input> Parser<'input, T> {
                     .map_or_else(|| "tag:yaml.org,2002:".to_string(), ToString::to_string),
                 suffix,
             }
+        } else if let Some(core_suffix) = suffix
+            .strip_prefix("tag:yaml.org,2002:")
+            .filter(|core_suffix| handle.is_empty() && !core_suffix.is_empty())
+        {
+            // A verbatim tag (`!<tag:yaml.org,2002:str>`) names the same tag as `!!str`.
+            Tag {
+                handle: "tag:yaml.org,2002:".to_string(),
+                suffix: core_suffix.to_string(),
+            }
         } else if handle.is_empty() && suffix == "!" {
             // "!" introduces a local tag. Local tags may have their prefix overridden.
             match self.tags.get("") {
