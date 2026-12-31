@@ -21,6 +21,9 @@
 - The parser now rejects unprintable charcters in the stream.
   ([+190](https://github.com/saphyr-rs/saphyr/pull/190))
 
+- The parser now treats core schema tags and their shorthands as equivalents.
+  ([+191](https://github.com/saphyr-rs/saphyr/pull/191))
+
 
 ## v0.5.0
 
