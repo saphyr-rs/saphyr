@@ -539,3 +539,30 @@ fn test_tab_after_value_indicator() {
         assert!(run_parser(s).is_err(), "expected an error for {s:?}");
     }
 }
+
+#[test]
+fn test_empty_explicit_key_in_flow_sequence() {
+    // Both nodes of an explicit entry may be empty (YAML 1.2.2, 7.4.2, `ns-flow-map-explicit-entry`),
+    // so a pair in a flow sequence reads like the same pair in a flow mapping.
+    for (pair, mapping) in [
+        ("[? ]", "[{? }]"),
+        ("[?\n]", "[{? }]"),
+        ("[? , a]", "[{? }, a]"),
+        ("[a, ? ]", "[a, {? }]"),
+        ("[? : v]", "[{? : v}]"),
+        ("[? : v, a]", "[{? : v}, a]"),
+        ("[? : , a]", "[{? : }, a]"),
+        ("[[? ], a]", "[[{? }], a]"),
+    ] {
+        assert_eq!(
+            run_parser(pair).unwrap(),
+            run_parser(mapping).unwrap(),
+            "for {pair:?}"
+        );
+    }
+
+    // The entry does not hide a missing or a doubled separator.
+    for s in ["[? , , a]", "[? ", "[[? ]", "[? : 'v' a]"] {
+        assert!(run_parser(s).is_err(), "expected an error for {s:?}");
+    }
+}
