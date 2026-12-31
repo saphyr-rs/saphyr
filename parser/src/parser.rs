@@ -1260,7 +1260,7 @@ impl<'input, T: Input> Parser<'input, T> {
         if let Token(mark, TokenType::Value | TokenType::FlowEntry | TokenType::FlowSequenceEnd) =
             *self.peek_token()?
         {
-            self.skip();
+            // This token belongs to the value, the next entry or the end of the sequence.
             self.state = State::FlowSequenceEntryMappingValue;
             Ok((Event::empty_scalar(), mark))
         } else {
