@@ -9,7 +9,7 @@ use saphyr_parser::{
 };
 use thiserror::Error;
 
-use crate::{Mapping, Yaml};
+use crate::{CoreSchema, Mapping, Schema, Yaml};
 
 #[cfg(feature = "encoding")]
 use alloc::sync::Arc;
@@ -30,9 +30,10 @@ type DocStackEntry<'input, Node> = (Node, usize, Option<Cow<'input, Tag>>, usize
 /// Each node must implement [`LoadableYamlNode`]. The methods are required for the loader to
 /// manipulate and populate the `Node`.
 #[allow(clippy::module_name_repetitions)]
-pub struct YamlLoader<'input, Node>
+pub struct YamlLoader<'input, Node, S = CoreSchema>
 where
     Node: LoadableYamlNode<'input>,
+    S: Schema,
 {
     /// The different YAML documents that are loaded.
     docs: Vec<Node>,
@@ -59,6 +60,8 @@ where
     alias_depth_limit: usize,
     /// See [`Self::allow_duplicate_keys()`]
     allow_duplicate_keys: bool,
+    /// The schema used to resolve scalars.
+    schema: S,
     /// The first error that was encountered while loading, if any.
     error: Option<ScanError>,
 }
@@ -236,6 +239,28 @@ pub trait LoadableYamlNode<'input>: Clone + core::hash::Hash + Eq {
         Self::load_from_iter(source.chars())
     }
 
+    /// Load the given string as an array of YAML documents using the given [`Schema`].
+    ///
+    /// See [`Self::load_from_str`] for details. Scalars are resolved according to `schema`.
+    ///
+    /// # Errors
+    /// Returns [`ScanError`] when loading fails.
+    ///
+    /// # Examples
+    /// ```
+    /// use saphyr::{JsonSchema, LoadableYamlNode, Scalar, Yaml};
+    ///
+    /// let docs = Yaml::load_from_str_with_schema("[true, ~]", JsonSchema).unwrap();
+    /// assert_eq!(docs[0][0], Yaml::Value(Scalar::Boolean(true)));
+    /// assert_eq!(docs[0][1], Yaml::BadValue);
+    /// ```
+    fn load_from_str_with_schema<S: Schema>(
+        source: &str,
+        schema: S,
+    ) -> Result<Vec<Self>, ScanError> {
+        Self::load_from_iter_with_schema(source.chars(), schema)
+    }
+
     /// Load the contents of the given reader as an array of YAML documents.
     ///
     /// The whole of `source` is read into memory as a UTF-8 string and then handed to
@@ -256,6 +281,24 @@ pub trait LoadableYamlNode<'input>: Clone + core::hash::Hash + Eq {
         Self::load_from_str(&buffer).map_err(LoadError::Scan)
     }
 
+    /// Load the contents of the given reader as an array of YAML documents using the given
+    /// [`Schema`].
+    ///
+    /// See [`Self::load_from_read`] for details.
+    ///
+    /// # Errors
+    /// Returns [`LoadError::IO`] if reading from `source` fails, and [`LoadError::Scan`] if the
+    /// YAML is malformed.
+    #[cfg(feature = "encoding")]
+    fn load_from_read_with_schema<R: std::io::Read, S: Schema>(
+        mut source: R,
+        schema: S,
+    ) -> Result<Vec<Self>, LoadError> {
+        let mut buffer = alloc::string::String::new();
+        source.read_to_string(&mut buffer)?;
+        Self::load_from_str_with_schema(&buffer, schema).map_err(LoadError::Scan)
+    }
+
     /// Load the contents of the given iterator as an array of YAML documents.
     ///
     /// See [`load_from_str`] for details.
@@ -267,6 +310,21 @@ pub trait LoadableYamlNode<'input>: Clone + core::hash::Hash + Eq {
     fn load_from_iter<I: Iterator<Item = char>>(source: I) -> Result<Vec<Self>, ScanError> {
         let mut parser = Parser::new(BufferedInput::new(source));
         Self::load_from_parser(&mut parser)
+    }
+
+    /// Load the contents of the given iterator as an array of YAML documents using the given
+    /// [`Schema`].
+    ///
+    /// See [`Self::load_from_iter`] for details.
+    ///
+    /// # Errors
+    /// Returns [`ScanError`] when loading fails.
+    fn load_from_iter_with_schema<I: Iterator<Item = char>, S: Schema>(
+        source: I,
+        schema: S,
+    ) -> Result<Vec<Self>, ScanError> {
+        let mut parser = Parser::new(BufferedInput::new(source));
+        Self::load_from_parser_with_schema(&mut parser, schema)
     }
 
     /// Load the contents from the specified [`Parser`] as an array of YAML documents.
@@ -285,12 +343,76 @@ pub trait LoadableYamlNode<'input>: Clone + core::hash::Hash + Eq {
         }
         Ok(loader.into_documents())
     }
+
+    /// Load the contents from the specified [`Parser`] as an array of YAML documents using the
+    /// given [`Schema`].
+    ///
+    /// See [`Self::load_from_parser`] for details.
+    ///
+    /// # Errors
+    /// Returns [`ScanError`] when loading fails.
+    fn load_from_parser_with_schema<I: Input, S: Schema>(
+        parser: &mut Parser<'input, I>,
+        schema: S,
+    ) -> Result<Vec<Self>, ScanError> {
+        let mut loader = YamlLoader::new(schema);
+        parser.load(&mut loader, true)?;
+        if let Some(e) = loader.error.take() {
+            return Err(e);
+        }
+        Ok(loader.into_documents())
+    }
 }
 
-impl<'input, Node> YamlLoader<'input, Node>
+impl<'input, Node, S> YamlLoader<'input, Node, S>
 where
     Node: LoadableYamlNode<'input>,
+    S: Schema,
 {
+    /// Create a loader using the given [`Schema`].
+    #[must_use]
+    pub fn new(schema: S) -> Self {
+        Self {
+            docs: vec![],
+            doc_stack: vec![],
+            key_stack: vec![],
+            open_depth: 0,
+            anchor_map: BTreeMap::new(),
+            marker: PhantomData,
+            early_parse: true,
+            alias_limit: DEFAULT_ALIAS_LIMIT,
+            alias_depth_limit: DEFAULT_ALIAS_DEPTH_LIMIT,
+            allow_duplicate_keys: false,
+            schema,
+            error: None,
+        }
+    }
+
+    /// Create a loader using the given [`Schema`].
+    ///
+    /// This is an alias for [`YamlLoader::new`].
+    #[must_use]
+    pub fn with_schema(schema: S) -> Self {
+        Self::new(schema)
+    }
+
+    /// Set the schema used to resolve scalars.
+    pub fn set_schema(&mut self, schema: S) {
+        self.schema = schema;
+    }
+
+    /// Return a reference to the schema used to resolve scalars.
+    #[must_use]
+    pub fn schema(&self) -> &S {
+        &self.schema
+    }
+
+    /// Return a mutable reference to the schema used to resolve scalars.
+    #[must_use]
+    pub fn schema_mut(&mut self) -> &mut S {
+        &mut self.schema
+    }
+
     /// Whether to parse scalars into their value while loading a YAML.
     ///
     /// If set to `true` (default), the loader will attempt to parse scalars into [`Scalar`]s. The
@@ -366,9 +488,26 @@ where
     }
 }
 
-impl<'input, Node> SpannedEventReceiver<'input> for YamlLoader<'input, Node>
+impl<'input, Node> YamlLoader<'input, Node, CoreSchema>
 where
     Node: LoadableYamlNode<'input>,
+{
+    /// Create a loader using the core schema.
+    ///
+    /// This inherent method preserves type inference for the historical
+    /// `YamlLoader::default()` call syntax. Use [`Default::default`] when a different default
+    /// schema type is needed.
+    #[allow(clippy::should_implement_trait)]
+    #[must_use]
+    pub fn default() -> Self {
+        Self::new(CoreSchema)
+    }
+}
+
+impl<'input, Node, S> SpannedEventReceiver<'input> for YamlLoader<'input, Node, S>
+where
+    Node: LoadableYamlNode<'input>,
+    S: Schema,
 {
     fn on_event(&mut self, ev: Event<'input>, span: Span) {
         // Once an error occurred, the state of the loader is not to be trusted. Ignore the rest of
@@ -382,9 +521,10 @@ where
     }
 }
 
-impl<'input, Node> YamlLoader<'input, Node>
+impl<'input, Node, S> YamlLoader<'input, Node, S>
 where
     Node: LoadableYamlNode<'input>,
+    S: Schema,
 {
     fn on_event_impl(&mut self, ev: Event<'input>, span: Span) -> Result<(), ScanError> {
         let mark = span.start;
@@ -445,9 +585,23 @@ where
                 // A scalar with a non-core tag may be wrapped in `Tagged`, which adds a level.
                 let height = levels(tag.as_ref());
                 let node = if self.early_parse {
-                    Yaml::value_from_cow_and_metadata(v, style, tag.as_ref())
+                    Yaml::value_from_cow_and_metadata_with_schema(
+                        v,
+                        style,
+                        tag.as_ref(),
+                        &self.schema,
+                    )
                 } else {
                     Yaml::Representation(v, style, tag.clone())
+                };
+                let height = if self.early_parse {
+                    if matches!(&node, Yaml::Tagged(..)) {
+                        2
+                    } else {
+                        1
+                    }
+                } else {
+                    height
                 };
                 self.insert_new_node(
                     Node::from_bare_yaml(node).with_span(span),
@@ -566,25 +720,13 @@ fn levels(tag: Option<&Cow<'_, Tag>>) -> usize {
     }
 }
 
-// For some reason, rustc wants `Node: Default` if I `#[derive(Default)]`.
-impl<'input, Node> Default for YamlLoader<'input, Node>
+impl<'input, Node, S> Default for YamlLoader<'input, Node, S>
 where
     Node: LoadableYamlNode<'input>,
+    S: Schema + Default,
 {
     fn default() -> Self {
-        Self {
-            docs: vec![],
-            doc_stack: vec![],
-            key_stack: vec![],
-            open_depth: 0,
-            anchor_map: BTreeMap::new(),
-            marker: PhantomData,
-            early_parse: true,
-            alias_limit: DEFAULT_ALIAS_LIMIT,
-            alias_depth_limit: DEFAULT_ALIAS_DEPTH_LIMIT,
-            allow_duplicate_keys: false,
-            error: None,
-        }
+        Self::new(S::default())
     }
 }
 

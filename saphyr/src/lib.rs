@@ -106,6 +106,27 @@
 //! assert!(matches!(&seq[3], Yaml::Tagged(_tag, node) if node.is_integer()));
 //! ```
 //!
+//! # YAML Schemas
+//! By default, `saphyr` resolves scalars using the YAML 1.2.2 [Core Schema], exposed as
+//! [`CoreSchema`]. The [JSON Schema] ([`JsonSchema`]) and [Failsafe Schema] ([`FailsafeSchema`])
+//! are also available. Schemas can be passed to the `load_from_*_with_schema` methods on
+//! [`LoadableYamlNode`] or to [`YamlLoader::with_schema`].
+//!
+//! ```
+//! use saphyr::{FailsafeSchema, JsonSchema, LoadableYamlNode, Scalar, Yaml};
+//!
+//! let docs = Yaml::load_from_str_with_schema("[true, 1]", FailsafeSchema).unwrap();
+//! assert_eq!(docs[0][0], Yaml::Value(Scalar::String("true".into())));
+//! assert_eq!(docs[0][1], Yaml::Value(Scalar::String("1".into())));
+//!
+//! let docs = Yaml::load_from_str_with_schema("[true, ~]", JsonSchema).unwrap();
+//! assert_eq!(docs[0][0], Yaml::Value(Scalar::Boolean(true)));
+//! assert_eq!(docs[0][1], Yaml::BadValue);
+//! ```
+//!
+//! Custom schemas implement the [`Schema`] trait. See the [`schema`] module for details and
+//! examples.
+//!
 //! # Features
 //! **Note:** With all features disabled, this crate's MSRV is `1.65.0`.
 //!
@@ -125,6 +146,9 @@
 //! [`Representation`]: Yaml::Representation
 //! [`Tagged`]: Yaml::Tagged
 //! [`early_parse`]: crate::YamlLoader::early_parse
+//! [Core Schema]: https://yaml.org/spec/1.2.2/#103-core-schema
+//! [JSON Schema]: https://yaml.org/spec/1.2.2/#102-json-schema
+//! [Failsafe Schema]: https://yaml.org/spec/1.2.2/#101-failsafe-schema
 
 #![warn(missing_docs, clippy::pedantic)]
 #![no_std]
@@ -143,6 +167,7 @@ mod emitter;
 mod index;
 mod loader;
 mod scalar;
+pub mod schema;
 mod yaml;
 mod yaml_owned;
 
@@ -156,6 +181,7 @@ pub use crate::emitter::{EmitError, YamlEmitter};
 pub use crate::index::{Accessor, SafelyIndex, SafelyIndexMut};
 pub use crate::loader::{LoadError, LoadableYamlNode, YamlLoader};
 pub use crate::scalar::{Scalar, ScalarOwned, parse_core_schema_fp};
+pub use crate::schema::{CoreSchema, FailsafeSchema, JsonSchema, ScalarResolution, Schema};
 pub use crate::yaml::{Mapping, Sequence, Yaml, YamlIter};
 pub use crate::yaml_owned::{MappingOwned, SequenceOwned, YamlOwned, YamlOwnedIter};
 

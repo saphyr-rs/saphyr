@@ -5,6 +5,8 @@ use alloc::{borrow::Cow, string::String};
 use ordered_float::OrderedFloat;
 use saphyr_parser::{ScalarStyle, Tag};
 
+use crate::schema::{ScalarResolution, Schema};
+
 /// The resolved value of a scalar YAML node.
 ///
 /// Scalar nodes are any leaf nodes when parsing YAML. In the [10.1 Failsafe
@@ -136,42 +138,50 @@ impl<'input> Scalar<'input> {
         style: ScalarStyle,
         tag: Option<&Cow<'input, Tag>>,
     ) -> Option<Self> {
-        if style != ScalarStyle::Plain {
-            // Any quoted scalar is a string.
-            Some(Self::String(v))
-        } else if let Some(tag) = tag.map(Cow::as_ref) {
-            if tag.is_yaml_core_schema() {
-                match tag.suffix.as_ref() {
-                    "bool" => match v.as_ref() {
-                        "true" | "True" | "TRUE" => Some(Self::Boolean(true)),
-                        "false" | "False" | "FALSE" => Some(Self::Boolean(false)),
-                        _ => None,
-                    },
-                    "int" => parse_core_schema_int(&v).map(Self::Integer),
-                    "float" => parse_core_schema_fp(&v)
-                        .map(OrderedFloat)
-                        .map(Self::FloatingPoint),
-                    "null" => match v.as_ref() {
-                        "" | "~" | "null" | "Null" | "NULL" => Some(Self::Null),
-                        _ => None,
-                    },
-                    "str" => Some(Self::String(v)),
-                    // If we have a tag we do not recognize, return `None`.
-                    _ => None,
-                }
-            } else {
-                // If we have a tag we do not recognize, parse it regularly.
-                // This will sound more intuitive when instance reading tagged scalars like
-                // `!degree 50`.
-                Some(Self::parse_from_cow(v))
-            }
-        } else if v.is_empty() {
-            // An empty node is an untagged empty plain scalar, which the core schema resolves to
-            // null.
-            Some(Self::Null)
-        } else {
-            // No tag means we have to guess.
-            Some(Self::parse_from_cow(v))
+        parse_core_schema_scalar(v, style, tag.map(Cow::as_ref))
+    }
+
+    /// Parse a scalar node representation into a [`Scalar`] using the given [`Schema`].
+    ///
+    /// The `tag` is the explicit tag of the scalar, if any. When the schema does not handle the
+    /// tag, the scalar is resolved as untagged, matching the behavior of the YAML loader for
+    /// user-defined tags.
+    ///
+    /// # Return
+    /// Returns the parsed [`Scalar`], or `None` if the scalar is unresolved under `schema`.
+    ///
+    /// # Examples
+    /// ```
+    /// # extern crate alloc;
+    /// # use saphyr::{JsonSchema, Scalar};
+    /// assert_eq!(
+    ///     Scalar::parse_from_cow_and_metadata_with_schema(
+    ///         "true".into(),
+    ///         saphyr::ScalarStyle::Plain,
+    ///         None,
+    ///         JsonSchema,
+    ///     ),
+    ///     Some(Scalar::Boolean(true))
+    /// );
+    /// assert_eq!(
+    ///     Scalar::parse_from_cow_and_metadata_with_schema(
+    ///         "True".into(),
+    ///         saphyr::ScalarStyle::Plain,
+    ///         None,
+    ///         JsonSchema,
+    ///     ),
+    ///     None
+    /// );
+    /// ```
+    pub fn parse_from_cow_and_metadata_with_schema<S: Schema>(
+        v: Cow<'input, str>,
+        style: ScalarStyle,
+        tag: Option<&Cow<'input, Tag>>,
+        schema: S,
+    ) -> Option<Self> {
+        match schema.resolve_scalar_with_tag(v, style, tag.map(Cow::as_ref)) {
+            ScalarResolution::Value(scalar) | ScalarResolution::Tagged(scalar) => Some(scalar),
+            ScalarResolution::Unresolved => None,
         }
     }
 
@@ -289,6 +299,19 @@ impl ScalarOwned {
         Scalar::parse_from_cow_and_metadata(v, style, tag).map(Scalar::into_owned)
     }
 
+    /// Parse a scalar node representation into a [`ScalarOwned`] using the given [`Schema`].
+    ///
+    /// See [`Scalar::parse_from_cow_and_metadata_with_schema`].
+    pub fn parse_from_cow_and_metadata_with_schema<S: Schema>(
+        v: Cow<'_, str>,
+        style: ScalarStyle,
+        tag: Option<&Cow<'_, Tag>>,
+        schema: S,
+    ) -> Option<Self> {
+        Scalar::parse_from_cow_and_metadata_with_schema(v, style, tag, schema)
+            .map(Scalar::into_owned)
+    }
+
     /// Parse a scalar node representation into a [`ScalarOwned`].
     ///
     /// This function cannot fail. It will fallback to [`ScalarOwned::String`] if everything else
@@ -331,7 +354,7 @@ pub fn parse_core_schema_fp(v: &str) -> Option<f64> {
 
 /// Parse the given string as an integer according to the YAML 1.2.2 Core Schema
 /// (`[-+]?[0-9]+ | 0o[0-7]+ | 0x[0-9a-fA-F]+`, section 10.3.2).
-fn parse_core_schema_int(s: &str) -> Option<i64> {
+pub(crate) fn parse_core_schema_int(s: &str) -> Option<i64> {
     if let Some(hex) = s.strip_prefix("0x") {
         // `from_str_radix` accepts a leading sign, which the core schema does not allow after `0x`.
         if !hex.starts_with(['+', '-']) {
@@ -346,4 +369,52 @@ fn parse_core_schema_int(s: &str) -> Option<i64> {
         return None;
     }
     s.parse::<i64>().ok()
+}
+
+/// Parse a scalar node representation using the YAML 1.2.2 Core Schema.
+///
+/// This is the shared implementation behind [`Scalar::parse_from_cow_and_metadata`] and
+/// [`crate::CoreSchema`].
+pub(crate) fn parse_core_schema_scalar<'input>(
+    v: Cow<'input, str>,
+    style: ScalarStyle,
+    tag: Option<&Tag>,
+) -> Option<Scalar<'input>> {
+    if style != ScalarStyle::Plain {
+        // Any quoted scalar is a string.
+        Some(Scalar::String(v))
+    } else if let Some(tag) = tag {
+        if tag.is_yaml_core_schema() {
+            match tag.suffix.as_ref() {
+                "bool" => match v.as_ref() {
+                    "true" | "True" | "TRUE" => Some(Scalar::Boolean(true)),
+                    "false" | "False" | "FALSE" => Some(Scalar::Boolean(false)),
+                    _ => None,
+                },
+                "int" => parse_core_schema_int(&v).map(Scalar::Integer),
+                "float" => parse_core_schema_fp(&v)
+                    .map(OrderedFloat)
+                    .map(Scalar::FloatingPoint),
+                "null" => match v.as_ref() {
+                    "" | "~" | "null" | "Null" | "NULL" => Some(Scalar::Null),
+                    _ => None,
+                },
+                "str" => Some(Scalar::String(v)),
+                // If we have a tag we do not recognize, return `None`.
+                _ => None,
+            }
+        } else {
+            // If we have a tag we do not recognize, parse it regularly.
+            // This will sound more intuitive when instance reading tagged scalars like
+            // `!degree 50`.
+            Some(Scalar::parse_from_cow(v))
+        }
+    } else if v.is_empty() {
+        // An empty node is an untagged empty plain scalar, which the core schema resolves to
+        // null.
+        Some(Scalar::Null)
+    } else {
+        // No tag means we have to guess.
+        Some(Scalar::parse_from_cow(v))
+    }
 }
