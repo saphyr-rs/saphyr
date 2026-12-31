@@ -27,6 +27,9 @@
 * The parser now includes the closing bracket in the span of flow collections.
   ([+192](https://github.com/saphyr-rs/saphyr/pull/192))
 
+* The parser now accepts an empty explicit key in a flow sequence.
+  ([+193](https://github.com/saphyr-rs/saphyr/pull/193))
+
 
 ## v0.5.0
 
