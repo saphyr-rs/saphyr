@@ -13,6 +13,8 @@
 - The emitter now quotes plain representations that span multiple lines.
   ([+188](https://github.com/saphyr-rs/saphyr/pull/188))
 
+- `thiserror` was updated to `v2.0.30`.
+
 
 ## v0.5.0
 
