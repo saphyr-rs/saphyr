@@ -2801,8 +2801,8 @@ impl<'input, T: Input> Scanner<'input, T> {
             self.implicit_flow_mapping_states.last_mut(),
             self.flow_mapping_started.last_mut(),
         ) {
+            *mapping_started = false;
             if *implicit_mapping == ImplicitMappingState::Inside {
-                *mapping_started = false;
                 *implicit_mapping = ImplicitMappingState::Possible;
                 self.tokens
                     .push_back(Token(Span::empty(mark), TokenType::FlowMappingEnd));

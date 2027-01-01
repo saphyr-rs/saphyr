@@ -141,6 +141,32 @@ fn each_sequence_entry_has_its_own_pair_state() {
 }
 
 #[test]
+fn explicit_pair_ends_at_the_sequence_entry_boundary() {
+    for (pairs, mappings) in [
+        ("[? a : b, : d]", "[{a: b}, {: d}]"),
+        ("[? a, : d]", "[{a: }, {: d}]"),
+        (
+            "[? a : [? b : c, : d], : e]",
+            "[{a: [{b: c}, {: d}]}, {: e}]",
+        ),
+    ] {
+        assert_eq!(
+            parse_both(pairs).unwrap(),
+            parse_both(mappings).unwrap(),
+            "{pairs:?}"
+        );
+    }
+
+    for input in [
+        "[? a : b, c\n : d]",
+        "[? a : b, \"c\"\n : d]",
+        "[? a : [? b : c, d\n : e]]",
+    ] {
+        assert!(parse_both(input).is_err(), "{input:?}");
+    }
+}
+
+#[test]
 fn mismatched_or_missing_closers_return_the_same_error_without_panicking() {
     for input in [
         "[k: {a: 1, b: 2]",
