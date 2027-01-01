@@ -1646,9 +1646,7 @@ impl<'input, T: Input> Scanner<'input, T> {
 
         self.skip_ws_to_eol(SkipTabs::No)?;
         self.input.lookahead(1);
-        if self.input.next_is_break() || self.input.next_is_flow() {
-            self.roll_one_col_indent();
-        }
+        self.roll_one_col_indent();
 
         self.remove_simple_key()?;
         self.allow_simple_key();
