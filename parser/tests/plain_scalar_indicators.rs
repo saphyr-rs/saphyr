@@ -81,3 +81,25 @@ fn plain_scalar_cannot_start_with_dash_followed_by_flow_indicator() {
         );
     }
 }
+
+#[test]
+fn plain_scalar_cannot_start_with_block_scalar_indicator_in_flow() {
+    for (input, expected) in [
+        ("[| a]", "unexpected character: `|'"),
+        ("[>]", "unexpected character: `>'"),
+        ("{| a}", "unexpected character: `|'"),
+        ("{x: |\n a}", "unexpected character: `|'"),
+        ("[a, >-\n b]", "unexpected character: `>'"),
+    ] {
+        let err = scalars(input).unwrap_err();
+        assert_eq!(err.info(), expected, "{input:?}");
+    }
+
+    for (input, expected) in [
+        ("[a|b, a >b]", &["a|b", "a >b"][..]),
+        ("[\"| a\"]", &["| a"]),
+        ("- |\n [| a]\n", &["[| a]\n"]),
+    ] {
+        assert_eq!(scalars(input).unwrap(), expected, "{input:?}");
+    }
+}
