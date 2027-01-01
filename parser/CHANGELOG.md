@@ -34,6 +34,9 @@
   ([+195](https://github.com/saphyr-rs/saphyr/pull/195))
   ([+198](https://github.com/saphyr-rs/saphyr/pull/198))
 
+* The parser now requires indented continuation lines for quoted scalars in sequences.
+  ([+199](https://github.com/saphyr-rs/saphyr/pull/199))
+
 
 ## v0.5.0
 
