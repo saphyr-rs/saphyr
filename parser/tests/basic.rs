@@ -1,55 +1,11 @@
 #![allow(clippy::bool_assert_comparison)]
 #![allow(clippy::float_cmp)]
 
-use saphyr_parser::{Event, Parser, ScalarStyle, ScanError};
+pub mod testing;
 
-/// Run the parser through the string.
-///
-/// # Returns
-/// This functions returns the events if parsing succeeds, the error the parser returned otherwise.
-fn run_parser(input: &str) -> Result<Vec<Event<'_>>, ScanError> {
-    let mut str_events = vec![];
-    let mut str_error = None;
-    let mut iter_events = vec![];
-    let mut iter_error = None;
+use testing::parse_events;
 
-    for x in Parser::new_from_str(input) {
-        match x {
-            Ok(event) => str_events.push(event),
-            Err(e) => {
-                str_error = Some(e);
-                break;
-            }
-        }
-    }
-    for x in Parser::new_from_iter(input.chars()) {
-        match x {
-            Ok(event) => iter_events.push(event),
-            Err(e) => {
-                iter_error = Some(e);
-                break;
-            }
-        }
-    }
-
-    // eprintln!("str_events");
-    // for x in &str_events {
-    //     eprintln!("\t{x:?}");
-    // }
-    // eprintln!("iter_events");
-    // for x in &iter_events {
-    //     eprintln!("\t{x:?}");
-    // }
-
-    assert_eq!(str_events, iter_events);
-    assert_eq!(str_error, iter_error);
-
-    if let Some(err) = str_error {
-        Err(err)
-    } else {
-        Ok(str_events.into_iter().map(|x| x.0).collect())
-    }
-}
+use saphyr_parser::{Event, ScalarStyle};
 
 #[test]
 fn test_fail() {
@@ -59,7 +15,9 @@ scalar
 key: [1, 2]]
 key1:a2
 ";
-    let Err(error) = run_parser(s) else { panic!() };
+    let Err(error) = parse_events(s) else {
+        panic!()
+    };
     assert_eq!(
         error.info(),
         "mapping values are not allowed in this context"
@@ -73,12 +31,12 @@ key1:a2
 #[test]
 fn test_empty_doc() {
     assert_eq!(
-        run_parser("").unwrap(),
+        parse_events("").unwrap(),
         [Event::StreamStart, Event::StreamEnd]
     );
 
     assert_eq!(
-        run_parser("---").unwrap(),
+        parse_events("---").unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(true),
@@ -92,7 +50,7 @@ fn test_empty_doc() {
 #[test]
 fn test_utf() {
     assert_eq!(
-        run_parser("a: 你好").unwrap(),
+        parse_events("a: 你好").unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -116,7 +74,7 @@ a: b # This is another comment
 ";
 
     assert_eq!(
-        run_parser(s).unwrap(),
+        parse_events(s).unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -139,7 +97,7 @@ fn test_quoting() {
 ";
 
     assert_eq!(
-        run_parser(s).unwrap(),
+        parse_events(s).unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -164,7 +122,7 @@ a scalar
 a scalar
 ";
     assert_eq!(
-        run_parser(s).unwrap(),
+        parse_events(s).unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -185,7 +143,7 @@ a scalar
 fn test_github_27() {
     // https://github.com/chyh1990/yaml-rust/issues/27
     assert_eq!(
-        run_parser("&a").unwrap(),
+        parse_events("&a").unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -199,14 +157,14 @@ fn test_github_27() {
 #[test]
 fn test_bad_hyphen() {
     // See: https://github.com/chyh1990/yaml-rust/issues/23
-    assert!(run_parser("{-").is_err());
+    assert!(parse_events("{-").is_err());
 }
 
 #[test]
 fn test_issue_65() {
     // See: https://github.com/chyh1990/yaml-rust/issues/65
     let b = "\n\"ll\\\"ll\\\r\n\"ll\\\"ll\\\r\r\r\rU\r\r\rU";
-    assert!(run_parser(b).is_err());
+    assert!(parse_events(b).is_err());
 }
 
 #[test]
@@ -214,7 +172,7 @@ fn test_issue_65_mwe() {
     // A MWE for `test_issue_65`. The error over there is that there is invalid trailing content
     // after a double quoted string.
     let b = r#""foo" l"#;
-    assert!(run_parser(b).is_err());
+    assert!(parse_events(b).is_err());
 }
 
 #[test]
@@ -227,7 +185,7 @@ fn test_comment_after_tag() {
 foobar";
 
     assert_eq!(
-        run_parser(s).unwrap(),
+        parse_events(s).unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(true),
@@ -251,7 +209,7 @@ a: |-
 ";
 
     assert_eq!(
-        run_parser(s).unwrap(),
+        parse_events(s).unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -267,9 +225,9 @@ a: |-
 
 #[test]
 fn test_bad_docstart() {
-    run_parser("---This used to cause an infinite loop").unwrap();
+    parse_events("---This used to cause an infinite loop").unwrap();
     assert_eq!(
-        run_parser("----").unwrap(),
+        parse_events("----").unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -280,7 +238,7 @@ fn test_bad_docstart() {
     );
 
     assert_eq!(
-        run_parser("--- #comment").unwrap(),
+        parse_events("--- #comment").unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(true),
@@ -291,7 +249,7 @@ fn test_bad_docstart() {
     );
 
     assert_eq!(
-        run_parser("---- #comment").unwrap(),
+        parse_events("---- #comment").unwrap(),
         [
             Event::StreamStart,
             Event::DocumentStart(false),
@@ -304,7 +262,7 @@ fn test_bad_docstart() {
 
 #[test]
 fn test_indentation_equality() {
-    let four_spaces = run_parser(
+    let four_spaces = parse_events(
         r"
 hash:
     with:
@@ -313,7 +271,7 @@ hash:
     )
     .unwrap();
 
-    let two_spaces = run_parser(
+    let two_spaces = parse_events(
         r"
 hash:
   with:
@@ -322,7 +280,7 @@ hash:
     )
     .unwrap();
 
-    let one_space = run_parser(
+    let one_space = parse_events(
         r"
 hash:
  with:
@@ -331,7 +289,7 @@ hash:
     )
     .unwrap();
 
-    let mixed_spaces = run_parser(
+    let mixed_spaces = parse_events(
         r"
 hash:
      with:
@@ -355,11 +313,50 @@ hash:
 #[test]
 fn test_recursion_depth_check_objects() {
     let s = "{a:".repeat(10_000) + &"}".repeat(10_000);
-    assert!(run_parser(&s).is_err());
+    assert!(parse_events(&s).is_err());
 }
 
 #[test]
 fn test_recursion_depth_check_arrays() {
     let s = "[".repeat(10_000) + &"]".repeat(10_000);
-    assert!(run_parser(&s).is_err());
+    assert!(parse_events(&s).is_err());
+}
+
+#[test]
+fn unprintable_characters_are_rejected() {
+    // YAML 1.2.2, 5.1: only `c-printable` characters may appear raw in a
+    // stream. Control characters must be written as escape sequences in
+    // double-quoted scalars instead.
+    for yaml in [
+        "a: x\u{1}y\n",
+        "a: x\u{7f}y\n",
+        "a: x\u{86}y\n",
+        "a: x\u{fffe}y\n",
+        "a: 'x\u{1}y'\n",
+        "a: \"x\u{1}y\"\n",
+        "a: |\n  x\u{1}y\n",
+        "# comment \u{1}\na: 1\n",
+        "a: &x\u{1} 1\n",
+        "\u{1}\n",
+    ] {
+        let error = parse_events(yaml).unwrap_err();
+        assert_eq!(error.info(), "found unprintable character", "{yaml:?}");
+    }
+}
+
+#[test]
+fn printable_and_escaped_characters_are_accepted() {
+    for yaml in [
+        "a: \"x\\u0001y\"\n",
+        "a: x\ty\n",
+        "a: x\u{85}y\n",
+        "a: x\u{a0}y\n",
+        "a: \"\u{feff}\"\n",
+    ] {
+        assert!(
+            parse_events(yaml).is_ok(),
+            "{yaml:?}: {:?}",
+            parse_events(yaml)
+        );
+    }
 }
