@@ -32,6 +32,7 @@
 
 * The parser now rejects `|` and `>` at the start of a plain flow scalar.
   ([+195](https://github.com/saphyr-rs/saphyr/pull/195))
+  ([+198](https://github.com/saphyr-rs/saphyr/pull/198))
 
 
 ## v0.5.0
