@@ -30,6 +30,9 @@
 * The parser now accepts an empty explicit key in a flow sequence.
   ([+193](https://github.com/saphyr-rs/saphyr/pull/193))
 
+* The parser now rejects `|` and `>` at the start of a plain flow scalar.
+  ([+195](https://github.com/saphyr-rs/saphyr/pull/195))
+
 
 ## v0.5.0
 
