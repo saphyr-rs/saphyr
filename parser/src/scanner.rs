@@ -795,7 +795,8 @@ impl<'input, T: Input> Scanner<'input, T> {
             ':' | '?' if !is_blank_or_breakz(nc) && self.flow_level == 0 => {
                 self.fetch_plain_scalar()
             }
-            '%' | '@' | '`' => Err(ScanError::new(
+            // Reserved indicators, plus `|` and `>` inside flow collections (YAML 1.2.2 7.3.3).
+            '%' | '@' | '`' | '|' | '>' => Err(ScanError::new(
                 self.mark,
                 format!("unexpected character: `{c}'"),
             )),
