@@ -15,6 +15,8 @@
 
 - `thiserror` was updated to `v2.0.30`.
 
+- `hashlink` was updated to `v0.12.3`.
+
 
 ## v0.5.0
 
