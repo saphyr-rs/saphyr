@@ -8,7 +8,7 @@ use hashlink::LinkedHashMap;
 use saphyr_parser::{Marker, ScalarStyle, Span, Tag};
 
 use crate::{
-    Accessor, LoadableYamlNode, SafelyIndex, Scalar, Yaml, YamlData, index::SafelyIndexMut,
+    Accessor, LoadableYamlNode, SafelyIndex, Scalar, Schema, Yaml, YamlData, index::SafelyIndexMut,
 };
 
 /// A YAML node with [`Span`]s pointing to the start of the node.
@@ -79,10 +79,34 @@ impl<'input> MarkedYaml<'input> {
         style: ScalarStyle,
         tag: Option<&Cow<'input, Tag>>,
     ) -> Self {
+        Self::value_from_cow_and_metadata_with_schema(v, style, tag, crate::CoreSchema)
+    }
+
+    /// Convert a string to a scalar node, abiding by the given metadata and schema.
+    ///
+    /// See [`YamlData::value_from_cow_and_metadata`] for details about metadata handling. Scalar
+    /// resolution is performed by `schema`.
+    #[must_use]
+    pub fn value_from_cow_and_metadata_with_schema<S: Schema>(
+        v: Cow<'input, str>,
+        style: ScalarStyle,
+        tag: Option<&Cow<'input, Tag>>,
+        schema: S,
+    ) -> Self {
         Self {
-            data: YamlData::value_from_cow_and_metadata(v, style, tag),
+            data: YamlData::value_from_cow_and_metadata_with_schema(v, style, tag, schema),
             span: Span::default(),
         }
+    }
+
+    /// See [`YamlData::parse_representation_with_schema`].
+    pub fn parse_representation_with_schema<S: Schema>(&mut self, schema: S) -> bool {
+        self.data.parse_representation_with_schema(schema)
+    }
+
+    /// See [`YamlData::parse_representation_recursive_with_schema`].
+    pub fn parse_representation_recursive_with_schema<S: Schema>(&mut self, schema: S) -> bool {
+        self.data.parse_representation_recursive_with_schema(schema)
     }
 }
 
@@ -91,6 +115,11 @@ impl super::AnnotatedNode for MarkedYaml<'_> {
 
     fn parse_representation_recursive(&mut self) -> bool {
         self.data.parse_representation_recursive()
+    }
+
+    fn parse_representation_recursive_with_schema_ref<S: Schema>(&mut self, schema: &S) -> bool {
+        self.data
+            .parse_representation_recursive_with_schema_ref(schema)
     }
 }
 

@@ -13,8 +13,8 @@ use hashlink::LinkedHashMap;
 use saphyr_parser::{ScalarStyle, Span, Tag};
 
 use crate::{
-    Accessor, LoadableYamlNode, SafelyIndex, ScalarOwned, Yaml, YamlDataOwned,
-    index::SafelyIndexMut,
+    Accessor, LoadableYamlNode, SafelyIndex, ScalarOwned, ScalarResolution, Schema, Yaml,
+    YamlDataOwned, index::SafelyIndexMut,
 };
 
 /// A YAML node with [`Span`]s pointing to the start of the node.
@@ -91,18 +91,53 @@ impl MarkedYamlOwned {
         style: ScalarStyle,
         tag: Option<&Cow<'_, Tag>>,
     ) -> Self {
-        let data = match tag {
-            Some(tag) if !tag.is_yaml_core_schema() => YamlDataOwned::Tagged(
-                tag.as_ref().clone(),
-                Box::new(Self::value_from_cow_and_metadata(v, style, None)),
-            ),
-            _ => ScalarOwned::parse_from_cow_and_metadata(v, style, tag)
-                .map_or(YamlDataOwned::BadValue, YamlDataOwned::Value),
+        Self::value_from_cow_and_metadata_with_schema(v, style, tag, crate::CoreSchema)
+    }
+
+    /// Convert a string to a scalar node, abiding by the given metadata and schema.
+    ///
+    /// See [`YamlData::value_from_cow_and_metadata`] for details about metadata handling. Scalar
+    /// resolution is performed by `schema`.
+    ///
+    /// [`YamlData::value_from_cow_and_metadata`]: crate::YamlData::value_from_cow_and_metadata
+    #[must_use]
+    pub fn value_from_cow_and_metadata_with_schema<S: Schema>(
+        v: Cow<'_, str>,
+        style: ScalarStyle,
+        tag: Option<&Cow<'_, Tag>>,
+        schema: S,
+    ) -> Self {
+        let data = match schema.resolve_scalar_with_tag(v, style, tag.map(Cow::as_ref)) {
+            ScalarResolution::Value(scalar) => YamlDataOwned::Value(scalar.into_owned()),
+            ScalarResolution::Tagged(scalar) => match tag {
+                Some(tag) => YamlDataOwned::Tagged(
+                    tag.as_ref().clone(),
+                    Box::new(Self::from(YamlDataOwned::Value(scalar.into_owned()))),
+                ),
+                None => YamlDataOwned::Value(scalar.into_owned()),
+            },
+            ScalarResolution::Unresolved => YamlDataOwned::BadValue,
         };
         Self {
             data,
             span: Span::default(),
         }
+    }
+
+    /// See [`YamlDataOwned::parse_representation_with_schema`].
+    ///
+    /// [`YamlDataOwned::parse_representation_with_schema`]:
+    ///     crate::YamlDataOwned::parse_representation_with_schema
+    pub fn parse_representation_with_schema<S: Schema>(&mut self, schema: S) -> bool {
+        self.data.parse_representation_with_schema(schema)
+    }
+
+    /// See [`YamlDataOwned::parse_representation_recursive_with_schema`].
+    ///
+    /// [`YamlDataOwned::parse_representation_recursive_with_schema`]:
+    ///     crate::YamlDataOwned::parse_representation_recursive_with_schema
+    pub fn parse_representation_recursive_with_schema<S: Schema>(&mut self, schema: S) -> bool {
+        self.data.parse_representation_recursive_with_schema(schema)
     }
 }
 
@@ -111,6 +146,11 @@ impl super::AnnotatedNodeOwned for MarkedYamlOwned {
 
     fn parse_representation_recursive(&mut self) -> bool {
         self.data.parse_representation_recursive()
+    }
+
+    fn parse_representation_recursive_with_schema_ref<S: Schema>(&mut self, schema: &S) -> bool {
+        self.data
+            .parse_representation_recursive_with_schema_ref(schema)
     }
 }
 

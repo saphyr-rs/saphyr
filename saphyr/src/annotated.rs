@@ -77,6 +77,15 @@ pub trait AnnotatedNode: core::hash::Hash + Eq {
 
     /// See [`YamlData::parse_representation_recursive`].
     fn parse_representation_recursive(&mut self) -> bool;
+
+    /// See [`YamlData::parse_representation_recursive_with_schema`].
+    fn parse_representation_recursive_with_schema_ref<S: crate::Schema>(
+        &mut self,
+        schema: &S,
+    ) -> bool {
+        let _ = schema;
+        self.parse_representation_recursive()
+    }
 }
 
 /// A trait allowing for introspection in the hash types of the [`YamlData::Mapping`] variant.
@@ -93,4 +102,13 @@ pub trait AnnotatedNodeOwned: core::hash::Hash + Eq {
 
     /// See [`YamlData::parse_representation_recursive`].
     fn parse_representation_recursive(&mut self) -> bool;
+
+    /// See [`YamlData::parse_representation_recursive_with_schema`].
+    fn parse_representation_recursive_with_schema_ref<S: crate::Schema>(
+        &mut self,
+        schema: &S,
+    ) -> bool {
+        let _ = schema;
+        self.parse_representation_recursive()
+    }
 }

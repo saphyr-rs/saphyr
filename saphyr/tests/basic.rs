@@ -458,6 +458,7 @@ fn test_nominal_float_parse() {
 }
 
 #[test]
+#[cfg(feature = "encoding")]
 fn test_load_from_read() {
     let yaml = "- name: Ogre\n  hp: 10\n- name: Dragon\n  hp: 25\n";
     // `&[u8]` implements `std::io::Read`, so it stands in for any reader here.
@@ -467,6 +468,7 @@ fn test_load_from_read() {
 }
 
 #[test]
+#[cfg(feature = "encoding")]
 fn test_load_from_read_invalid_utf8() {
     // 0xFF is never valid UTF-8, so reading it into a string fails before parsing.
     let err = Yaml::load_from_read([0xff].as_slice()).unwrap_err();
@@ -474,6 +476,7 @@ fn test_load_from_read_invalid_utf8() {
 }
 
 #[test]
+#[cfg(feature = "encoding")]
 fn test_load_from_read_malformed_yaml() {
     let err = Yaml::load_from_read("[unterminated".as_bytes()).unwrap_err();
     assert!(matches!(err, saphyr::LoadError::Scan(_)));

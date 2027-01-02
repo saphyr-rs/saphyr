@@ -104,28 +104,37 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
     /// # Return
     /// Returns `true` if `self` is successfully parsed, `false` otherwise.
     pub fn parse_representation(&mut self) -> bool {
+        self.parse_representation_with_schema(crate::schema::CoreSchema)
+    }
+
+    /// If `self` is of the [`Self::Representation`] variant, parse it to the value using the
+    /// given [`Schema`](crate::Schema).
+    ///
+    /// See [`Self::parse_representation`] for details.
+    pub fn parse_representation_with_schema<S: crate::schema::Schema>(
+        &mut self,
+        schema: S,
+    ) -> bool {
         match self.take() {
-            Self::Representation(value, style, tag) => match tag {
-                Some(tag) if !tag.is_yaml_core_schema() => {
-                    let inner = $scalartype::parse_from_cow_and_metadata(value.into(), style, None)
-                        .map_or(Self::BadValue, Self::Value);
-                    *self = Self::Tagged(tag, alloc::boxed::Box::new(inner.into()));
-                    true
-                }
-                tag => {
-                    if let Some(scalar) = $scalartype::parse_from_cow_and_metadata(
-                        value.into(),
-                        style,
-                        tag.map(alloc::borrow::Cow::Owned).as_ref(),
-                    ) {
-                        *self = Self::Value(scalar);
-                        true
-                    } else {
+            Self::Representation(value, style, tag) => {
+                let resolution = schema.resolve_scalar_with_tag(value.into(), style, tag.as_ref());
+                match resolution {
+                    crate::schema::ScalarResolution::Value(scalar) => {
+                        *self = Self::Value(scalar.into_owned());
+                    }
+                    crate::schema::ScalarResolution::Tagged(scalar) => {
+                        let inner = Self::Value(scalar.into_owned());
+                        *self = match tag {
+                            Some(tag) => Self::Tagged(tag, alloc::boxed::Box::new(inner.into())),
+                            None => inner,
+                        };
+                    }
+                    crate::schema::ScalarResolution::Unresolved => {
                         *self = Self::BadValue;
-                        false
                     }
                 }
-            },
+                !self.is_badvalue()
+            }
             other => {
                 *self = other;
                 true
@@ -193,9 +202,25 @@ impl< $( $generic ),+ > $yaml $(where $($whereclause)+)? {
     /// # Return
     /// Returns `true` if `self` is successfully parsed, `false` otherwise.
     pub fn parse_representation(&mut self) -> bool {
+        self.parse_representation_with_schema(crate::schema::CoreSchema)
+    }
+
+    /// If `self` is of the [`Self::Representation`] variant, parse it to the value using the
+    /// given [`Schema`](crate::Schema).
+    ///
+    /// See [`Self::parse_representation`] for details.
+    pub fn parse_representation_with_schema<S: crate::schema::Schema>(
+        &mut self,
+        schema: S,
+    ) -> bool {
         match self.take() {
             Self::Representation(value, style, tag) => {
-                *self = Self::value_from_cow_and_metadata(value, style, tag.as_ref());
+                *self = Self::value_from_cow_and_metadata_with_schema(
+                    value,
+                    style,
+                    tag.as_ref(),
+                    schema,
+                );
                 !self.is_badvalue()
             }
             other => {
@@ -258,11 +283,35 @@ impl< $( $generic ),+ > $yaml $(where $($whereclause)+)? {
         style: ScalarStyle,
         tag: Option<&Cow<'input, Tag>>,
     ) -> Self {
-        match tag {
-            Some(tag) if !tag.is_yaml_core_schema() => {
-                Self::Tagged(tag.clone(), alloc::boxed::Box::new(Self::value_from_cow_and_metadata(v, style, None).into()))
-            }
-            _ => Scalar::parse_from_cow_and_metadata(v, style, tag).map_or(Self::BadValue, Self::Value)
+        Self::value_from_cow_and_metadata_with_schema(
+            v,
+            style,
+            tag,
+            crate::schema::CoreSchema,
+        )
+    }
+
+    /// Convert a string to a scalar node, abiding by the given metadata and schema.
+    ///
+    /// See [`Self::value_from_cow_and_metadata`] for details about metadata handling. Scalar
+    /// resolution is performed by `schema`.
+    #[must_use]
+    pub fn value_from_cow_and_metadata_with_schema<S: crate::schema::Schema>(
+        v: Cow<'input, str>,
+        style: ScalarStyle,
+        tag: Option<&Cow<'input, Tag>>,
+        schema: S,
+    ) -> Self {
+        match schema.resolve_scalar_with_tag(v, style, tag.map(alloc::borrow::Cow::as_ref)) {
+            crate::schema::ScalarResolution::Value(scalar) => Self::Value(scalar),
+            crate::schema::ScalarResolution::Tagged(scalar) => match tag {
+                Some(tag) => Self::Tagged(
+                    tag.clone(),
+                    alloc::boxed::Box::new(Self::Value(scalar).into()),
+                ),
+                None => Self::Value(scalar),
+            },
+            crate::schema::ScalarResolution::Unresolved => Self::BadValue,
         }
     }
 
@@ -411,11 +460,29 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
     /// Returns `true` if all `self` and its children are successfully parsed, `false` otherwise.
     #[allow(clippy::unnecessary_fold)]
     pub fn parse_representation_recursive(&mut self) -> bool {
+        self.parse_representation_recursive_with_schema(crate::schema::CoreSchema)
+    }
+
+    /// Call [`Self::parse_representation_with_schema`] on `self` and children nodes.
+    ///
+    /// See [`Self::parse_representation_recursive`] for details.
+    pub fn parse_representation_recursive_with_schema<S: crate::schema::Schema>(
+        &mut self,
+        schema: S,
+    ) -> bool {
+        self.parse_representation_recursive_with_schema_ref(&schema)
+    }
+
+    #[allow(clippy::unnecessary_fold)]
+    pub(crate) fn parse_representation_recursive_with_schema_ref<S: crate::schema::Schema>(
+        &mut self,
+        schema: &S,
+    ) -> bool {
         match self {
-            Self::Representation(..) => self.parse_representation(),
+            Self::Representation(..) => self.parse_representation_with_schema(schema),
             Self::Sequence(vec) => vec
                 .iter_mut()
-                .map(|v| v.parse_representation_recursive())
+                .map(|v| v.parse_representation_recursive_with_schema_ref(schema))
                 // Using `all` here would short-circuit. We need a `fold` to continue parsing
                 // further nodes even if parsing one fails.
                 .fold(true, |a, b| a && b),
@@ -430,8 +497,8 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
                 *map = tmp
                     .into_iter()
                     .map(|(mut k, mut v)| {
-                        let a = k.parse_representation_recursive();
-                        let b = v.parse_representation_recursive();
+                        let a = k.parse_representation_recursive_with_schema_ref(schema);
+                        let b = v.parse_representation_recursive_with_schema_ref(schema);
                         // Trying to fold the booleans whilst keeping an iterator with key-values and
                         // no unnecessary allocations is a pain. It's easier to use a captured
                         // variable.
@@ -442,7 +509,7 @@ impl $(< $( $generic ),+ >)? $yaml $(where $($whereclause)+)? {
                     .collect::<LinkedHashMap<_, _, _>>();
                 succeeded
             }
-            Self::Tagged(_, node) => node.parse_representation_recursive(),
+            Self::Tagged(_, node) => node.parse_representation_recursive_with_schema_ref(schema),
             Self::Value(_) | Self::Alias(_) | Self::BadValue => true,
         }
     }
