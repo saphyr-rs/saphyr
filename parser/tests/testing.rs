@@ -66,6 +66,7 @@ pub fn parse_scalars(input: &str) -> Result<Vec<(String, usize)>, ScanError> {
     Ok(scalars)
 }
 
+/// EventSink implements the EventReceiver trait.
 pub struct EventSink<'input> {
     pub events: Vec<Event<'input>>,
 }
@@ -76,6 +77,7 @@ impl<'input> EventReceiver<'input> for EventSink<'input> {
     }
 }
 
+/// SpannedSink implements the SpannedEventReceiver trait.
 #[derive(Default)]
 pub struct SpannedSink<'input> {
     pub events: Vec<(Event<'input>, Span)>,
@@ -93,12 +95,14 @@ impl<'input> SpannedEventReceiver<'input> for SpannedSink<'input> {
     }
 }
 
+/// Parse into an Event vector using the EventSink impl of the EventReceiver trait.
 pub fn parse_events_into_sink(yaml: &str) -> Result<Vec<Event<'_>>, ScanError> {
     let mut sink = EventSink { events: Vec::new() };
     Parser::new_from_str(yaml).load(&mut sink, true)?;
     Ok(sink.events)
 }
 
+/// Parse into an Event and Scan vector using a spanned sink.
 pub fn parse_events_and_spans_into_sink(
     yaml: &str,
     multi: bool,
@@ -108,26 +112,31 @@ pub fn parse_events_and_spans_into_sink(
     Ok(sink.events)
 }
 
+/// Parse into an Event vector.
 pub fn parse_events_from_str(yaml: &str) -> Result<Vec<Event<'_>>, ScanError> {
     Parser::new_from_str(yaml)
         .map(|res| res.map(|(ev, _)| ev))
         .collect()
 }
 
+/// Parse into an Event and Span vector.
 pub fn parse_events_and_spans_from_str(yaml: &str) -> Result<Vec<(Event<'_>, Span)>, ScanError> {
     Parser::new_from_str(yaml).collect()
 }
 
+/// Parse into an Event vector using iterators.
 pub fn parse_events_from_iter(yaml: &str) -> Result<Vec<Event<'_>>, ScanError> {
     Parser::new_from_iter(yaml.chars())
         .map(|res| res.map(|(ev, _)| ev))
         .collect()
 }
 
+/// Parse into an Event and Span vector using iterators.
 pub fn parse_events_and_spans_from_iter(yaml: &str) -> Result<Vec<(Event<'_>, Span)>, ScanError> {
     Parser::new_from_iter(yaml.chars()).collect()
 }
 
+/// Parse into an Event vec using the peek + next event interfaces.
 pub fn peek_and_next_events(yaml: &str) -> Result<Vec<Event<'_>>, ScanError> {
     let mut parser = Parser::new_from_str(yaml);
     let mut events = Vec::new();
@@ -140,6 +149,7 @@ pub fn peek_and_next_events(yaml: &str) -> Result<Vec<Event<'_>>, ScanError> {
     Ok(events)
 }
 
+/// Cross-validate unknown anchors using every entry point.
 pub fn assert_unknown_anchor_all_apis(yaml: &str) {
     let expected = "while parsing node, found unknown anchor";
 
@@ -158,4 +168,65 @@ pub fn assert_unknown_anchor_all_apis(yaml: &str) {
     let peek_err = peek_and_next_events(yaml)
         .expect_err("Parser::peek/next_event should reject cross-document alias");
     assert_eq!(peek_err.info(), expected);
+}
+
+/// Generate nested maps.
+pub fn nested_map(levels: usize) -> String {
+    let mut text = String::from("a:\n");
+    for level in 0..levels {
+        text.push_str(&" ".repeat(level + 1));
+        text.push_str("k:\n");
+    }
+    text.push_str(&" ".repeat(levels + 1));
+    text.push_str("v: 1\n");
+    text
+}
+
+/// Generate nested sequences.
+pub fn nested_seq(levels: usize) -> String {
+    let mut text = String::new();
+    for level in 0..levels {
+        text.push_str(&" ".repeat(level * 2));
+        text.push_str("- k:\n");
+    }
+    text
+}
+
+/// Parse in a separate thread with a preset stack size.
+pub fn parse_in_thread(text: String) -> Result<usize, String> {
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            Parser::new_from_str(&text)
+                .map(|e| e.map(|_| ()))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|v| v.len())
+                .map_err(|e| e.to_string())
+        })
+        .unwrap();
+    handle.join().unwrap()
+}
+
+/// Parse scalars into a String vec.
+pub fn scalars(input: &str) -> Vec<String> {
+    Parser::new_from_str(input)
+        .filter_map(|item| match item.expect("input is valid").0 {
+            Event::Scalar(value, ..) => Some(value.into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Parse documents into a String vec.
+pub fn documents(input: &str) -> Vec<String> {
+    let mut documents = Vec::new();
+    let mut scalars = Vec::new();
+    for item in Parser::new_from_str(input) {
+        match item.expect("input is valid").0 {
+            Event::Scalar(s, ..) => scalars.push(s.to_string()),
+            Event::DocumentEnd => documents.push(core::mem::take(&mut scalars).join("|")),
+            _ => {}
+        }
+    }
+    documents
 }

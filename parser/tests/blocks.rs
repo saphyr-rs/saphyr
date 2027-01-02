@@ -1,55 +1,25 @@
+pub mod testing;
+
+use testing::{documents, nested_map, nested_seq, parse_in_thread, scalars};
+
 use saphyr_parser::{Event, ParseOptions, Parser};
-
-fn nested_map(levels: usize) -> String {
-    let mut text = String::from("a:\n");
-    for level in 0..levels {
-        text.push_str(&" ".repeat(level + 1));
-        text.push_str("k:\n");
-    }
-    text.push_str(&" ".repeat(levels + 1));
-    text.push_str("v: 1\n");
-    text
-}
-
-fn nested_seq(levels: usize) -> String {
-    let mut text = String::new();
-    for level in 0..levels {
-        text.push_str(&" ".repeat(level * 2));
-        text.push_str("- k:\n");
-    }
-    text
-}
-
-fn scan(text: String) -> Result<usize, String> {
-    let handle = std::thread::Builder::new()
-        .stack_size(2 * 1024 * 1024)
-        .spawn(move || {
-            Parser::new_from_str(&text)
-                .map(|e| e.map(|_| ()))
-                .collect::<Result<Vec<_>, _>>()
-                .map(|v| v.len())
-                .map_err(|e| e.to_string())
-        })
-        .unwrap();
-    handle.join().unwrap()
-}
 
 #[test]
 fn deep_block_mapping_is_rejected() {
-    let err = scan(nested_map(12_000)).unwrap_err();
+    let err = parse_in_thread(nested_map(12_000)).unwrap_err();
     assert!(err.contains("recursion limit exceeded"), "{err}");
 }
 
 #[test]
 fn deep_block_sequence_is_rejected() {
-    let err = scan(nested_seq(700)).unwrap_err();
+    let err = parse_in_thread(nested_seq(700)).unwrap_err();
     assert!(err.contains("recursion limit exceeded"), "{err}");
 }
 
 #[test]
 fn moderate_block_nesting_is_accepted() {
-    assert!(scan(nested_map(100)).is_ok());
-    assert!(scan(nested_seq(100)).is_ok());
+    assert!(parse_in_thread(nested_map(100)).is_ok());
+    assert!(parse_in_thread(nested_seq(100)).is_ok());
 }
 
 #[test]
@@ -163,4 +133,69 @@ fn indentless_sequences_do_not_count_towards_max_block_depth() {
     let options = ParseOptions::default().max_block_depth(10);
     assert!(parses(&nested_seq(9), options.clone()));
     assert!(!parses(&nested_seq(10), options));
+}
+
+/// A comment that is less indented than the content ends the scalar, even if the scalar is empty.
+#[test]
+fn comment_after_empty_scalar_with_indentation_indicator() {
+    assert_eq!(scalars("|2\n# c\n"), [""]);
+    assert_eq!(scalars("- |2\n # c\n- b\n"), ["", "b"]);
+    assert_eq!(
+        scalars("a:\n  b: >4-\n    # c\n  d: e\n"),
+        ["a", "b", "", "d", "e"]
+    );
+    assert_eq!(scalars("- |2+\n\n # c\n- b\n"), ["\n", "b"]);
+}
+
+/// `#` at the indentation of the content is content.
+#[test]
+fn hash_at_content_indentation() {
+    assert_eq!(scalars("- |2\n  # c\n- b\n"), ["# c\n", "b"]);
+}
+
+/// Anything else there is still an error.
+#[test]
+fn other_text_after_empty_scalar_with_indentation_indicator() {
+    assert!(Parser::new_from_str("- |2\n x\n- b\n").any(|item| item.is_err()));
+}
+
+/// Without an indicator, the empty lines must not be indented more than the comment, see
+/// yaml-test-suite S98Z.
+#[test]
+fn comment_less_indented_than_leading_empty_lines() {
+    assert!(Parser::new_from_str("- |\n   \n # c\n- b\n").any(|item| item.is_err()));
+}
+
+/// A block scalar that is not indented at the root ends at a line with `---`, as it does at
+/// `...`.
+#[test]
+fn unindented_block_scalar_ends_at_document_start() {
+    assert_eq!(documents("|-\nz\n---\na\n"), ["z", "a"]);
+    assert_eq!(documents("|\nz\n\n---\na\n"), ["z\n", "a"]);
+    assert_eq!(documents(">-\nz\ny\n--- b\n"), ["z y", "b"]);
+    assert_eq!(documents("|-\nz\n...\n---\na\n"), ["z", "a"]);
+    // Not markers.
+    assert_eq!(documents("|-\nz\n---a\n"), ["z\n---a"]);
+    assert_eq!(documents("|-\nz\n --- \n"), ["z\n --- "]);
+}
+
+/// A last line holding only indentation, with no line break after it, is an empty line, which
+/// clip chomping drops.
+#[test]
+fn clip_drops_unterminated_whitespace_line() {
+    assert_eq!(scalars("|\n a\n "), ["a\n"]);
+    assert_eq!(scalars(">\n a\n "), ["a\n"]);
+    assert_eq!(scalars("|\n |\n "), ["|\n"]);
+    assert_eq!(scalars(">\n\n folded>-\n\n "), ["\nfolded>-\n"]);
+    assert_eq!(scalars("|2\n  a\n  "), ["a\n"]);
+    assert_eq!(scalars("k: |\n  a\n  "), ["k", "a\n"]);
+    assert_eq!(scalars("|-\n a\n "), ["a"]);
+}
+
+/// Keep chomping keeps that empty line, as yaml-test-suite JEF9 does for `- |+\n   `.
+#[test]
+fn keep_keeps_unterminated_whitespace_line() {
+    assert_eq!(scalars("|+\n a\n "), ["a\n\n"]);
+    assert_eq!(scalars("--- |+\n ab\n \n "), ["ab\n\n\n"]);
+    assert_eq!(scalars("|+\n a"), ["a\n"]);
 }
