@@ -230,3 +230,14 @@ pub fn documents(input: &str) -> Vec<String> {
     }
     documents
 }
+
+/// Parse scalar tags into a String vec.
+pub fn scalar_tags(input: &str) -> Result<Vec<String>, ScanError> {
+    let mut tags = vec![];
+    for event in Parser::new_from_str(input) {
+        if let (Event::Scalar(_, _, _, Some(tag)), _) = event? {
+            tags.push(format!("{}{}", tag.handle, tag.suffix));
+        }
+    }
+    Ok(tags)
+}
