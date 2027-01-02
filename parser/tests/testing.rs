@@ -1,10 +1,20 @@
 /// Test suite infrastructure for reuse across tests.
-use saphyr_parser::{Event, EventReceiver, Parser, ScanError, Span, SpannedEventReceiver};
+use saphyr_parser::{
+    Event, EventReceiver, Parser, ScalarStyle, ScanError, Span, SpannedEventReceiver,
+};
 
-/// Run the parser from a string.
-///
-/// Returns events if parsing succeeds and the ScanError otherwise.
+/// Parse into an Event vec or return ScanError on error.
+/// Panics if `new_from_str` or `new_from_iter` disagree.
 pub fn parse_events(input: &str) -> Result<Vec<Event<'_>>, ScanError> {
+    Ok(parse_events_and_spans(input)?
+        .into_iter()
+        .map(|x| x.0)
+        .collect())
+}
+
+/// Parse into an Event and Span vec or return ScanError on error.
+/// Panics if `new_from_str` or `new_from_iter` disagree.
+pub fn parse_events_and_spans(input: &str) -> Result<Vec<(Event<'_>, Span)>, ScanError> {
     let mut str_events = vec![];
     let mut str_error = None;
     let mut iter_events = vec![];
@@ -44,7 +54,7 @@ pub fn parse_events(input: &str) -> Result<Vec<Event<'_>>, ScanError> {
     if let Some(err) = str_error {
         Err(err)
     } else {
-        Ok(str_events.into_iter().map(|x| x.0).collect())
+        Ok(str_events)
     }
 }
 
@@ -240,4 +250,17 @@ pub fn scalar_tags(input: &str) -> Result<Vec<String>, ScanError> {
         }
     }
     Ok(tags)
+}
+
+/// Create a plain Event::Scalar.
+pub fn plain(value: &'static str) -> Event<'static> {
+    Event::Scalar(value.into(), ScalarStyle::Plain, 0, None)
+}
+
+/// Decorate an Event vec with stream start/end and document start/end events.
+pub fn add_start_and_end_events(body: Vec<Event<'static>>) -> Vec<Event<'static>> {
+    let mut events = vec![Event::StreamStart, Event::DocumentStart(false)];
+    events.extend(body);
+    events.extend([Event::DocumentEnd, Event::StreamEnd]);
+    events
 }
