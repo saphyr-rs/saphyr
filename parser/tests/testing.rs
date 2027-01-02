@@ -227,6 +227,17 @@ pub fn scalars(input: &str) -> Vec<String> {
         .collect()
 }
 
+/// Collect scalar events or return the first error.
+pub fn try_scalars(input: &str) -> Result<Vec<String>, ScanError> {
+    let mut values = Vec::new();
+    for event in Parser::new_from_str(input) {
+        if let Event::Scalar(value, ..) = event?.0 {
+            values.push(value.into_owned());
+        }
+    }
+    Ok(values)
+}
+
 /// Parse documents into a String vec.
 pub fn documents(input: &str) -> Vec<String> {
     let mut documents = Vec::new();
